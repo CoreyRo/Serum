@@ -22,7 +22,7 @@ priv fn terminal_close_notice(id: u64, screen: str, status: str, replies: std.sy
 }
 
 priv fn terminal_session(move child: pty.Pty, id: u64, command: bool, requests: std.sync.Channel<TerminalRequest>, replies: std.sync.Channel<TerminalNotice>)
-    needs { pty.PtySys, std.os.Libc } {
+    needs { pty.PtySys } {
     defer child.kill_and_close()
     let term = vt.Terminal.with_config(vt.Config { size: vt.GridSize.new(12, 84), scrollback: .Lines(96) })
     let buf = std.bytes.Bytes.new()
@@ -71,7 +71,7 @@ priv fn terminal_session(move child: pty.Pty, id: u64, command: bool, requests: 
 }
 
 priv fn terminal_worker(requests: std.sync.Channel<TerminalRequest>, replies: std.sync.Channel<TerminalNotice>)
-    needs { std.sys.Fs, std.sys.Env, pty.PtySys, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, pty.PtySys } {
     while !requests.is_closed() && !replies.is_closed() {
         let .Ok(request) = try requests.recv() else { return }
         let folder = match request.op { .Start(path) => path.clone(), .Run(path, _, _) => path.clone(), _ => continue }

@@ -36,7 +36,7 @@ test "Standalone terminal opens on demand and submits only an explicit command f
 }
 
 test "Standalone terminal starts in its chosen folder and stops its real shell on request" {
-    provide { std.sys.Host, pty.PtySys, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, pty.PtySys, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("serum-terminal-fixture")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = serum.project_path(temp.path())
@@ -124,7 +124,7 @@ test "Standalone terminal panel separates shell entry from read-only command out
 }
 
 test "Standalone terminal executes reviewed Blood check in a fresh project without a shell" {
-    provide { std.sys.Host, pty.PtySys, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, pty.PtySys, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("serum-blood-check")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let folder = serum.project_path(temp.path())

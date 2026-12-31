@@ -4,7 +4,7 @@ Copyright © 2026 Corey Rodems. The Serum IDE application and shared Serum sourc
 
 ## Blood
 
-Serum uses Blood 0.0.28. The desktop application uses the local Serum core package and Blood's `ui`, `ui.app`, `pty` and `vt` packages. The terminal uses `pty` for pseudoterminal sessions and `vt` to interpret terminal output. Blood's runtime, standard library and packages carry the Blood MIT license and upstream component notices, including the Unicode data notice. The upstream notice also identifies material used in Blood's own tools and tests. [Blood MIT license](licenses/blood/LICENSE) · [Blood component notices](licenses/blood/THIRD-PARTY-NOTICES.md) · [Unicode License V3](licenses/blood/UNICODE-LICENSE.txt)
+Serum uses Blood 0.0.28. The desktop application uses the local Serum core package and Blood's `ui`, `ui.app`, `pty` and `vt` packages. The terminal uses a modified copy of the [Blood 0.0.28 PTY package](https://github.com/anomalyco/blood/tree/c3b7430d145ebedb7248e0b92a86780d14c8c211/pkg/pty) for pseudoterminal sessions and `vt` to interpret terminal output. The copy in `vendor/pty` keeps descriptor I/O and cleanup inside the PTY service so the editor does not require direct libc access. Blood's runtime, standard library and packages carry the Blood MIT license and upstream component notices, including the Unicode data notice. The upstream notice also identifies material used in Blood's own tools and tests. [Blood MIT license](licenses/blood/LICENSE) · [Blood component notices](licenses/blood/THIRD-PARTY-NOTICES.md) · [Unicode License V3](licenses/blood/UNICODE-LICENSE.txt)
 
 ## Native graphics and installers
 

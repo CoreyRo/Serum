@@ -2,7 +2,11 @@
 
 Scan from the repository root so the report covers the editor in `app/`, the library in `core/`, the workspace lockfile, the workflows and the packaging scripts. Keep the JSON report local because evidence can include source fragments and paths.
 
-## Terminal integration result
+## Current terminal permissions
+
+Serum uses [the local PTY package](../vendor/pty/README.md) for terminal I/O and cleanup. Only this package declares the native PTY operations. The editor supplies `pty.PtySys` without general libc access. The earlier results below describe the original terminal integration.
+
+## Original terminal integration result
 
 Windows x64 and Linux x86-64 returned the same tree digest, gate and nine finding IDs on the private development snapshot with the terminal. Both scanners reported **91/100, grade A** with high confidence and zero high or critical findings. All required checks completed. The scanner checked 83 of 85 files. Seven findings were medium and two were low. Both low findings are terminal test fixtures.
 
@@ -39,15 +43,15 @@ The following checks changed one permission at a time in a private copy, with th
 
 | Finding ID prefix | Manifest entry | Evidence and disposition |
 | --- | --- | --- |
-| `cf1fd6a57654` | Root `ffi: Ffi {}` | Removed in the earlier editor. The terminal now requires it, as explained below. |
+| `cf1fd6a57654` | Root `ffi: Ffi {}` | Removed in the earlier editor. The original terminal integration restored it. |
 | `f820c8f3e605` | `ui` | Retained. The compiler rejected the missing native grant. An independent check removing only `blood_ui_live_relayout_cb` failed at the package’s window layout callback. Keep this single permitted callback. |
 | `7e71379cd809` | `ui.app` | Retained. The compiler rejected `ui.app.Runner.next` because the window host requires native access. |
 
-### Terminal permissions
+### Original terminal permissions
 
 Adding the terminal changed the service requirements. The previous decision to remove the empty native declaration applied to the editor before the terminal landed. Native access can reach the host outside the filesystem service. Treat the terminal as interactive access to the selected folder and the user’s account.
 
-Blood 0.0.28 passed the frozen offline check on the integrated manifest. In private copies with corresponding dependency lock changes, removing either UI grant or the PTY grant failed. The single layout callback also failed independently when removed. Removing the root declaration now fails service wiring at `serumapp.main` because it provides `std.os.Libc`. Restoring the exact grants passed the check. Retain the two UI permissions already identified above and review these seven additional IDs.
+Blood 0.0.28 passed the frozen offline check on the integrated manifest. In private copies with corresponding dependency lock changes, removing either UI grant or the PTY grant failed. The single layout callback also failed independently when removed. Removing the root declaration then failed service wiring at `serumapp.main` because it provided `std.os.Libc`. Restoring the exact grants passed the check. Retain the two UI permissions already identified above and review these seven additional IDs.
 
 | ID prefix | Level | Source | Reviewed use |
 | --- | --- | --- | --- |

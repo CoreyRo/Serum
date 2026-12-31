@@ -194,7 +194,7 @@ priv fn shell(s: Editor, mut windows: ui.app.Shell<Window, Action>) {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, pty.PtySys, std.os.Libc } {
+    provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, pty.PtySys } {
         let args = std.os.args()
         if args.len() == 1 && (args[0] == "--version" || args[0] == "--help") {
             let _ = (try std.sys.Stdio.write_out("Serum 0.1.0\nUsage: serum [file or folder]\nCtrl+S saves the open file.\n")).ok()
