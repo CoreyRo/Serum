@@ -53,11 +53,11 @@ Blood 0.0.28 passed the frozen offline check on the integrated manifest. In priv
 | --- | --- | --- | --- |
 | `cf1fd6a57654` | Medium | `app/package.blood:5` | The restored root declaration supplies the native terminal service. It lists no custom symbols. |
 | `e5ce996995cf` | Medium | `app/package.blood:10` | The PTY dependency creates a pseudoterminal. The compiler explicitly rejected the absent grant. |
-| `658320607483` | Medium | `app/main.blood:170` | The desktop entry point provides the native service to the terminal worker. |
-| `51d16098f0d8` | Medium | `app/terminal_worker.blood:25` | The interactive session reads and writes the PTY. Deferred cleanup kills and closes the child on exit. |
-| `3395a530e670` | Medium | `app/terminal_worker.blood:74` | The worker opens the PTY in the selected project and calls the session. |
-| `aabfc22b2740` | Low | `app/terminal_tests.blood:39` | A temporary project exercises shell startup and explicit stop. |
-| `d71fc98d03b8` | Low | `app/terminal_tests.blood:127` | A fresh project exercises a reviewed Blood check without shell expansion. |
+| `658320607483` | Medium | `app/shell/main.blood:170` | The desktop entry point provides the native service to the terminal worker. |
+| `51d16098f0d8` | Medium | `app/terminal/terminal_worker.blood:25` | The interactive session reads and writes the PTY. Deferred cleanup kills and closes the child on exit. |
+| `3395a530e670` | Medium | `app/terminal/terminal_worker.blood:74` | The worker opens the PTY in the selected project and calls the session. |
+| `aabfc22b2740` | Low | `app/terminal/terminal_tests.blood:39` | A temporary project exercises shell startup and explicit stop. |
+| `d71fc98d03b8` | Low | `app/terminal/terminal_tests.blood:127` | A fresh project exercises a reviewed Blood check without shell expansion. |
 
 The [application manifest](../app/package.blood) confines these permissions to the native host. The [library](../core/package.blood) declares filesystem access. Recheck the exact pinned dependencies whenever UI versions or callbacks change.
 

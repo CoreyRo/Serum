@@ -56,6 +56,10 @@ try {
     $editbin = (Get-Command editbin.exe -CommandType Application -ErrorAction Stop).Source
     $icon = (Resolve-Path -LiteralPath 'assets/Serum.ico').Path
     $temp = Join-Path $root "Serum.$([guid]::NewGuid().ToString('N')).exe"
+    # Build from the package root so Blood discovers every feature folder.
+    if (!(Test-Path -LiteralPath 'app/shell/main.blood' -PathType Leaf)) {
+        throw 'Missing app/shell/main.blood. Use a complete Serum source checkout.'
+    }
     Set-Location -LiteralPath 'app'
     & $tools.executable build --frozen --offline -o $temp
     if ($LASTEXITCODE) { throw 'The Serum application build failed.' }

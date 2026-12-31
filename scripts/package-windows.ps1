@@ -15,7 +15,7 @@ try {
         if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw 'Expected an AMD64 PE executable.' }
     } finally { $reader.Dispose() }
     $files = 'Serum.exe','LICENSE','README.md','TRADEMARKS.md','THIRD_PARTY_NOTICES.md','assets/Serum.ico','assets/Serum.svg','assets/Serum-icon.svg',
-        'docs/brand/serum-hero.svg','docs/screenshots/serum-editor.png','licenses/blood/LICENSE','licenses/blood/THIRD-PARTY-NOTICES.md','licenses/blood/UNICODE-LICENSE.txt','licenses/fonts/Montserrat-OFL.txt'
+        'docs/brand/serum-hero.svg','docs/screenshots/serum-editor.png','docs/screenshots/serum-merge.png','licenses/blood/LICENSE','licenses/blood/THIRD-PARTY-NOTICES.md','licenses/blood/UNICODE-LICENSE.txt','licenses/fonts/Montserrat-OFL.txt'
     foreach ($path in $files) {
         $source = Get-Item -LiteralPath (Join-Path $root $path)
         if ($source.PSIsContainer -or $source.Length -eq 0 -or $source.LinkType) { throw "Invalid package file $path" }

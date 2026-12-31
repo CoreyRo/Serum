@@ -6,7 +6,7 @@ mkdir -p dist
 stage=$(mktemp -d dist/.serum-XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 app=$stage/Serum
-for file in LICENSE README.md TRADEMARKS.md THIRD_PARTY_NOTICES.md assets/{Serum.ico,Serum.svg,Serum-icon.svg} docs/brand/serum-hero.svg docs/screenshots/serum-editor.png \
+for file in LICENSE README.md TRADEMARKS.md THIRD_PARTY_NOTICES.md assets/{Serum.ico,Serum.svg,Serum-icon.svg} docs/brand/serum-hero.svg docs/screenshots/serum-editor.png docs/screenshots/serum-merge.png \
     licenses/blood/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} licenses/fonts/Montserrat-OFL.txt licenses/wgpu-deps/NOTICE.txt; do
     [[ -s "$file" && ! -L "$file" ]]
     install -Dm644 "$file" "$app/$file"

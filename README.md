@@ -34,7 +34,7 @@ After [installing Serum](#install-serum), try either command from the root of th
 
 ~~~sh
 serum .
-serum core/document.blood
+serum core/document/document.blood
 ~~~
 
 With no argument, Serum opens the current folder. On Linux, use `serum --help` to check the syntax or `serum --version` to identify the build.
@@ -144,7 +144,7 @@ You can use Serum alongside any tool that edits local files. [Sinus](https://git
 
 ## Build from source
 
-Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and add its compiler directory to `PATH`. The [editor core](core/) handles documents and project file access. The [desktop app](app/) supplies the native window and controls.
+Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and add its compiler directory to `PATH`. The [editor core](core/) handles documents and project file access. The [desktop app](app/) supplies the native window and controls. Start with [the application entry point](app/shell/main.blood) or open a feature folder such as [the terminal](app/terminal/) or [document editing](core/document/). Each folder keeps its tests beside the implementation and shares the parent package manifest.
 
 Clone the public repository with Git.
 
