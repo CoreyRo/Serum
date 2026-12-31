@@ -1,0 +1,81 @@
+namespace serumapp
+
+priv fn tab_display_name(path: str, max_chars: u64) -> str {
+    let name = std.path.file_name(path) ?? path.clone()
+    let count: u64 = 0
+    let end: u64 = 0
+    while end < name.len() && count < max_chars {
+        end += std.text.decode_char(name, end).len
+        count += 1
+    }
+    if end < name.len() { return "${name[0..end]}…" }
+    name
+}
+
+priv fn fitted_tab_label(path: str, width: f32, font: ui.Font, mut v: ui.View<Action>) -> str {
+    let name = std.path.file_name(path) ?? path.clone()
+    if v.measure_text(name, font) <= width { return name }
+    let lo: u64 = 0
+    let hi = name.len()
+    while lo < hi {
+        let mid = (lo + hi + 1)/2
+        if v.measure_text(tab_display_name(path, mid), font) <= width { lo = mid }
+        else { hi = mid - 1 }
+    }
+    tab_display_name(path, lo)
+}
+
+priv fn editor_tab_strip(s: Editor, mut v: ui.View<Action>, width: f32) {
+    let total = s.tabs.order.len()
+    if total == 0 { return }
+    let pa = s.themes.active
+    let active = tab_index(s, s.doc.path) ?? 0
+    let font = ui.Font.aligned(13.0, 0, .Left)
+    let plain = v.style(ui.Style { bg: .Some(color(pa.rail)), color: .Some(color(pa.muted)),
+        hover_bg: .Some(color(pa.hover)), hover_color: .Some(color(pa.title)), pad: ui.Insets.xy(3.0, 4.0), font })
+    let selected = v.style(ui.Style { bg: .Some(color(pa.surface)), color: .Some(color(pa.title)),
+        hover_bg: .Some(color(pa.hover)), pad: ui.Insets.xy(3.0, 4.0), font })
+    let close_style = v.style(ui.Style { color: .Some(color(pa.muted)), hover_bg: .Some(color(pa.hover)),
+        hover_color: .Some(color(pa.title)), pad: ui.Insets.xy(2.0, 4.0), font: ui.Font.aligned(13.0, 0, .Center) })
+    let rule = v.style(ui.Style { bg: .Some(color(pa.accent)) })
+    let dim = v.style(ui.Style { bg: .Some(color(chrome_edge(pa))) })
+    let slots = std.num.max(1, ((std.num.max(width, 72.0)-56.0)/152.0).to_u64())
+    let first = active / slots * slots
+    let end = std.num.min(total, first + slots)
+    let arrows: f32 = (if first > 0 { 28.0 } else { 0.0 }) + (if end < total { 28.0 } else { 0.0 })
+    let available = std.num.clamp((width - arrows)/(end-first).to_f32(), 64.0, 256.0)
+    v.row("document-tabs", ui.Box { h: .Fixed { pt: 35.0 } }) { mut v =>
+        if first > 0 {
+            v.button_box("previous", "‹", .Fixed { pt: 28.0 }, .Fill, plain, .Tab(.Select(s.tabs.order[first-1].clone())))
+            v.describe_click_label("Previous document tabs")
+        }
+        for i in first..end {
+            let path = s.tabs.order[i]
+            let current = i == active
+            let dirty = tab_dirty(s, path)
+            let filename = std.path.file_name(path) ?? path.clone()
+            let controls = 61.0 + if dirty { v.measure_text("● ", font) } else { 0.0 }
+            let tab_width = std.num.min(available, std.num.max(100.0, v.measure_text(filename, font) + controls + 2.0))
+            let name = fitted_tab_label(path, tab_width - controls, font, mut v)
+            v.col("tab-$i", ui.Box { w: .Fixed { pt: tab_width }, h: .Fill }) { mut v =>
+                v.row("header", ui.Box { style: if current { selected } else { plain }, h: .Fill, align: .Center, pad: ui.Insets { left: 6.0 }, gap: 2.0 }) { mut v =>
+                    serum_icon(mut v, "file-type", if path.ends_with(".blood") { "drop" } else { "doc" }, 14.0, if current { pa.accent } else { pa.muted })
+                    v.on_click(.Tab(.Select(path.clone())))
+                    v.button_box("select", if dirty { "● $name" } else { name.clone() }, .Fill, .Fixed { pt: 25.0 },
+                        if current { selected } else { plain }, .Tab(.Select(path.clone())))
+                    v.describe_click_label(if dirty { "Switch to $path, unsaved changes" } else { "Switch to $path" })
+                    v.button_box("close", "×", .Fixed { pt: 26.0 }, .Fixed { pt: 25.0 }, close_style, .Tab(.Close(path.clone())))
+                    v.describe_click_label("Close $path")
+                    chrome_divider(pa, mut v, "divider", true)
+                }
+                v.col("underline", ui.Box { h: .Fixed { pt: 2.0 }, justify: .End }) { mut v =>
+                    v.col("line", ui.Box { style: if current { rule } else { dim }, h: .Fixed { pt: if current { 2.0 } else { 1.0 } } }) { mut _v => () }
+                }
+            }
+        }
+        if end < total {
+            v.button_box("next", "›", .Fixed { pt: 28.0 }, .Fill, plain, .Tab(.Select(s.tabs.order[end].clone())))
+            v.describe_click_label("Next document tabs")
+        }
+    }
+}

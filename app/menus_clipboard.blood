@@ -1,0 +1,62 @@
+namespace serumapp
+
+priv struct MenuClipboard {
+    operation: str
+    path: str
+    line: u64
+    rev: u64
+    anchor: u64
+    caret: u64
+}
+
+priv fn menu_clipboard_current(s: Editor, request: MenuClipboard) -> bool {
+    if s.merge.open || s.confirm || s.doc.path != request.path || request.line >= s.fields.len() { return false }
+    let f = s.fields[request.line]
+    f.rev == request.rev && f.selection.anchor == request.anchor && f.selection.caret == request.caret
+}
+
+priv fn menu_insert(mut s: Editor, request: MenuClipboard, value: str) -> bool {
+    if !menu_clipboard_current(s, request) { return false }
+    if value.contains("\x00") || value.len() > 1048576 {
+        s.status = "Paste requires text of at most 1 MiB."
+        return false
+    }
+    let i = request.line
+    let first = std.num.min(request.caret, request.anchor)
+    let last = std.num.max(request.caret, request.anchor)
+    if value.contains("\n") || value.contains("\r") {
+        s.active_line = change_span(mut s, i, first, i, last, value)
+        s.page = s.active_line / 100
+    } else {
+        let f = s.fields[i]
+        let change = ui.FieldChange { operation: if request.operation == "Cut" { .Cut } else { .Paste },
+            text: value.clone(), selection: f.selection, basis: .Some(f.rev) }
+        if s.fields[i].apply_change(change) is .Changed {
+            let _ = serum.edit_document(mut s.doc, i, 0, i, s.doc.lines[i].len(), s.fields[i].value)
+            merge_scan_rows(mut s, i, i)
+            s.status = ""
+        }
+    }
+    true
+}
+
+priv fn menu_clipboard(mut s: Editor, mut runner: ui.app.Runner<Window, Action>) -> bool needs { ui.WindowHost } {
+    let .Some(request) = s.menu.clipboard.clone() else { return false }
+    s.menu.clipboard = .None
+    if !menu_clipboard_current(s, request) { return false }
+    let .Some(index) = runner.find_slot(.Main) else { return false }
+    let .Some(slot) = runner.take_slot(index) else { return false }
+    let focus = false
+    if request.operation == "Paste" {
+        if slot.sh.clipboard_read() is .Some(text) && !text.is_empty() { focus = menu_insert(mut s, request, text) }
+    } else if slot.sh.clipboard_write(s.fields[request.line].selected()) {
+        if request.operation == "Cut" { focus = menu_insert(mut s, request, "") }
+    } else { s.status = "The clipboard is unavailable." }
+    runner.restore_slot(index, move slot)
+    if focus {
+        let _ = runner.send(mut s, .Main, .Jump(s.active_line, source_scope(s)), { mut state, move event, mut cmds =>
+            if event is .Jump(i, scope) { cmds.focus(scope.child("page-${state.page}").child("row-$i").child("code")) }
+        })
+    }
+    true
+}

@@ -1,0 +1,199 @@
+namespace serumapp
+
+priv fn settings_stepper(pa: SerumTheme, label: str, value: u64, min: u64, max: u64, size: bool, mut v: ui.View<Action>) {
+    let body = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    let value_style = v.style(ui.Style { color: .Some(color(pa.title)), text_align: .Some(.Center), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    let button = v.style(ui.Style { bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)), radius: 5.0,
+        text_align: .Some(.Center), border: .Some(color(chrome_edge(pa))), border_w: 1.0,
+        color: .Some(color(pa.text)), font: ui.Font.sized(17.0, ui.FACE_REGULAR) })
+    let side = ui.Sizing.Fixed { pt: 32.0 }
+    v.row(if size { "font-size" } else { "line-height" }, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        v.text_box("label", label, .Fill, .Hug, body)
+        if value > min {
+            v.button_box("less", "−", side, side, button, .Settings(if size { .Size(false) } else { .Height(false) }))
+            v.describe_click_label("Decrease $label")
+        } else { v.spacer("less-limit", side, side) }
+        v.text_box("value", "$value px", .Fixed { pt: 58.0 }, .Hug, value_style)
+        if value < max {
+            v.button_box("more", "+", side, side, button, .Settings(if size { .Size(true) } else { .Height(true) }))
+            v.describe_click_label("Increase $label")
+        } else { v.spacer("more-limit", side, side) }
+    }
+}
+
+priv fn settings_preview(pa: SerumTheme, prefs: EditorPrefs, mut v: ui.View<Action>) {
+    let panel = v.style(ui.Style { bg: .Some(color(pa.rail)), border: .Some(color(chrome_edge(pa))), border_w: 1.0, radius: 9.0 })
+    let label = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
+    let small = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let sample = v.style(ui.Style { bg: .Some(color(pa.bg)), radius: 5.0 })
+    let height = ui.Sizing.Fixed { pt: prefs.line_height.to_f32() }
+    let font = ui.Font.sized(prefs.font_size.to_f32(), prefs.font)
+    let numbers = v.style(ui.Style { color: .Some(color(pa.muted)), font })
+    let rows = ["// Editor preview", "fn greet(name: str) {", "    let message = \"Hello\"", "    println(message, name)", "}", "", "greet(\"Serum\")"]
+    v.col("preview", ui.Box { w: .Fill, style: panel, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        v.row("header", ui.Box { align: .Center }) { mut v =>
+            v.text_box("title", "Live preview", .Fill, .Hug, label)
+            v.text_box("file", "sample.blood", .Hug, .Hug, small)
+        }
+        chrome_divider(pa, mut v, "header-edge", false)
+        v.col("sample", ui.Box { style: sample, pad: ui.Insets.xy(10.0, 18.0) }) { mut v =>
+            for i in 0..rows.len() {
+                let shade = match i { 0 => pa.comment, 1 => pa.keyword, 2 => pa.string, 3 | 6 => pa.function, _ => pa.text }
+                let code = v.style(ui.Style { color: .Some(color(shade)), font })
+                v.row("line-$i", ui.Box { align: .Center, gap: 9.0, h: height }) { mut v =>
+                    if prefs.line_numbers { v.text_box("number", "${i+1}", .Fixed { pt: 24.0 }, .Hug, numbers) }
+                    v.text_box("code", rows[i], .Fill, .Hug, code)
+                }
+            }
+        }
+        chrome_divider(pa, mut v, "metrics-edge", false)
+        v.row("metrics", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text_box("face", settings_font(prefs.font), .Fill, .Hug, small)
+            v.text_box("size", "${prefs.font_size} px  /  ${prefs.line_height} px", .Hug, .Hug, small)
+        }
+    }
+}
+
+priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_width: f32 = 0.0) {
+    let panel = s.settings
+    let prefs = panel.prefs
+    let width = if pane_width > 0.0 { pane_width } else { v.width() }
+    let wide = width >= 850.0
+    let narrow = width < 650.0
+    let rail = v.style(ui.Style { bg: .Some(color(chrome_surface(pa))) })
+    let title = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(23.0, ui.FACE_REGULAR) })
+    let heading = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(17.0, ui.FACE_REGULAR) })
+    let body = v.style(ui.Style { color: .Some(color(pa.text)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    let muted = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let input = v.style(ui.Style { color: .Some(color(pa.text)), caret_ink: .Some(color(pa.accent)), bg: .Some(color(pa.control)),
+        border: .Some(color(chrome_edge(pa))), border_w: 1.0, pad: ui.Insets.xy(10.0, 7.0), radius: 7.0, font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    let chip = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
+        radius: 5.0 })
+    let active = v.style(ui.Style { color: .Some(color(pa.accent)), bg: .Some(color(pa.selected)), border_w: 1.0, border: .Some(color(pa.accent)),
+        radius: 5.0 })
+    let height = ui.Sizing.Fixed { pt: 34.0 }
+    v.row("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if !narrow {
+            v.col("navigation", ui.Box { w: .Fixed { pt: if wide { 210.0 } else { 158.0 } }, h: .Fill, style: rail, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                v.text_box("title", "Settings", .Fill, .Hug, title)
+                v.text_box("caption", "Preferences", .Fill, .Hug, muted)
+                chrome_divider(pa, mut v, "categories-edge", false)
+                for page in ["General", "Text Editor", "Themes", "Keyboard"] {
+                    let current = panel.page == page && panel.query.trim().is_empty()
+                    chrome_action_button(mut v, page, page, .Fill, height, if current { active } else { chip },
+                        if current { pa.accent } else { pa.text }, 14.0, .Settings(.Page(page.clone())))
+                    if current { v.describe(ui.SELECTED, "") }
+                }
+                v.spacer("space", .Fill, .Fill)
+                chrome_divider(pa, mut v, "theme-edge", false)
+                v.text_box("mode", if s.themes.follow { "Follow Sinus" } else { "Serum override" }, .Fill, .Hug, muted)
+                v.text_box("theme", pa.name, .Fill, .Hug, heading)
+            }
+        }
+        if !narrow { chrome_divider(pa, mut v, "navigation-edge", true) }
+        v.col("content", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.all(if narrow { 4.0 } else { 12.0 }) }) { mut v =>
+            v.row("search", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.field("query", "Search settings", panel.query, ui.FieldSpec { style: input, h: .Fixed { pt: 38.0 } },
+                    { move text => Action.Settings(.Search(move text)) })
+                v.describe_label("Search settings")
+                if !panel.query.is_empty() { chrome_action_button(mut v, "clear", "Clear", .Hug, height, chip, pa.text, 14.0, .Settings(.Search(""))) }
+                if !narrow { v.text_box("user", "User", .Hug, .Hug, muted) }
+                chrome_action_button(mut v, "return", "Done", .Hug, height, chip, pa.text, 14.0, .Settings(.Toggle))
+            }
+            if narrow {
+                let pages = ["General", "Text Editor", "Themes", "Keyboard"]
+                let columns: u64 = if width < 430.0 { 2 } else { 4 }
+                for row in 0..(4/columns) {
+                    v.row("tabs-$row", ui.Box { gap: 5.0 }) { mut v =>
+                        for i in row*columns..(row+1)*columns {
+                            let name = pages[i]
+                            let chosen = panel.page == name && panel.query.trim().is_empty()
+                            chrome_action_button(mut v, name, name, .Fill, height, if chosen { active } else { chip },
+                                if chosen { pa.accent } else { pa.text }, 14.0, .Settings(.Page(name.clone())))
+                            if chosen { v.describe(ui.SELECTED, "") }
+                        }
+                    }
+                }
+            }
+            chrome_divider(pa, mut v, "header-edge", false)
+            let filtering = !panel.query.trim().is_empty()
+            v.scroll("options-${panel.page}-${panel.query}", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+                v.text_box("section", if filtering { "Search results" } else { panel.page.clone() }, .Fill, .Hug, title)
+                let families = settings_match(panel, "Text Editor", "typography font family consolas courier new segoe ui dejavu sans mono liberation")
+                let size = settings_match(panel, "Text Editor", "typography font size px")
+                let height_row = settings_match(panel, "Text Editor", "typography line height spacing px")
+                let gutter = settings_match(panel, "Text Editor", "editing behavior gutter line numbers")
+                let theme = settings_match(panel, "Themes", "appearance colors follow Sinus ${pa.name} ${pa.author}")
+                let reset = settings_match(panel, "General", "reset defaults restore user preferences")
+                let keys = settings_match(panel, "Keyboard", "keyboard shortcuts save ctrl s split enter backspace join")
+                let editor = families || size || height_row || gutter
+                if !editor && !theme && !reset && !keys {
+                    v.text_box("empty", "No matching settings. Try font, line numbers or theme.", .Fill, .Hug, muted)
+                }
+                if editor {
+                    if !filtering { v.text_box("intro", "Set the type, spacing, and editing behavior for your files.", .Fill, .Hug, muted) }
+                    v.row("editor", ui.Box { align: .Start, gap: 14.0 }) { mut v =>
+                        v.col("controls", ui.Box { w: .Fill, gap: 13.0 }) { mut v =>
+                            if families || size || height_row { v.text_box("type", "Typography", .Fill, .Hug, heading) }
+                            if families {
+                                v.text_box("family", "Font family", .Fill, .Hug, body)
+                                for key in 18..21 {
+                                    let face = key.to_u8()
+                                    chrome_action_button(mut v, "face-$key", settings_font(face), .Fill, height, if prefs.font == face { active } else { chip },
+                                        if prefs.font == face { pa.accent } else { pa.text }, 14.0, .Settings(.Font(face)))
+                                    if prefs.font == face { v.describe(ui.SELECTED, "") }
+                                }
+                            }
+                            if size { settings_stepper(pa, "Font size", prefs.font_size, 10, 28, true, mut v) }
+                            if height_row { settings_stepper(pa, "Line height", prefs.line_height, prefs.font_size+4, 48, false, mut v) }
+                            if gutter {
+                                if families || size || height_row { chrome_divider(pa, mut v, "behavior-edge", false) }
+                                v.text_box("behavior", "Editing behavior", .Fill, .Hug, heading)
+                                v.row("gutter", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                                    v.text_box("name", "Line numbers", .Fill, .Hug, body)
+                                    chrome_action_button(mut v, "numbers", if prefs.line_numbers { "On" } else { "Off" }, .Fixed { pt: 68.0 }, height,
+                                        if prefs.line_numbers { active } else { chip }, if prefs.line_numbers { pa.accent } else { pa.text }, 14.0, .Settings(.Numbers))
+                                    v.describe_click_label("Show line numbers")
+                                    if prefs.line_numbers { v.describe(ui.SELECTED, "") }
+                                }
+                            }
+                        }
+                        if wide {
+                            chrome_divider(pa, mut v, "preview-edge", true)
+                            settings_preview(pa, prefs, mut v)
+                        }
+                    }
+                    if !wide {
+                        chrome_divider(pa, mut v, "preview-edge", false)
+                        settings_preview(pa, prefs, mut v)
+                    }
+                }
+                if theme && editor { chrome_divider(pa, mut v, "theme-edge", false) }
+                if theme {
+                    v.row("palette", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        v.text_box("current", if s.themes.follow { "Follow Sinus · ${pa.name}" } else { pa.name.clone() }, .Fill, .Hug, body)
+                        theme_button(pa, s, mut v)
+                    }
+                }
+                if reset && (theme || editor) { chrome_divider(pa, mut v, "general-edge", false) }
+                if reset {
+                    v.text_box("general", "Reset editor typography and line numbers to their defaults.", .Fill, .Hug, body)
+                    chrome_action_button(mut v, "reset", "Restore editor defaults", .Hug, height, chip, pa.text, 14.0, .Settings(.Reset))
+                }
+                if keys && (reset || theme || editor) { chrome_divider(pa, mut v, "keys-edge", false) }
+                if keys {
+                    for (key, text) in [("Ctrl+S", "Save file"), ("Enter", "Split line"), ("Backspace", "Join at the start of a line")] {
+                        v.row(key, ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                            v.text_box("key", key, .Fixed { pt: 108.0 }, .Hug, heading)
+                            v.text_box("label", text, .Fill, .Hug, body)
+                        }
+                    }
+                }
+                if !panel.issue.is_empty() {
+                    let warn = v.style(ui.Style { color: .Some(color(pa.warning)) })
+                    v.text_box("error", panel.issue, .Fill, .Hug, warn)
+                } else if editor { v.text_box("saved", "Changes save automatically.", .Fill, .Hug, muted) }
+            }
+        }
+    }
+}

@@ -1,0 +1,88 @@
+namespace serumapp
+
+test "Serum New File rejects Windows devices aliases and ambiguous names before opening them" {
+    for name in ["AUX", "COM1.log", "LPT².txt", "conout$", "NUL .txt", "bad:name", "bad*", "test.", "test ", ".GIT", "folder\\name"] {
+        assert !dialog_filename(name, true)
+    }
+    assert dialog_filename("comment.txt", true) && dialog_filename("x.y", true)
+    assert dialog_filename("aux.txt", false) && dialog_filename("example.test", false)
+}
+
+test "Serum file prompt shows the path field and both actions in a compact window" {
+    let s = Editor { root: "/project", folder: "/project", doc: serum.document("", ""),
+        file: FileState { open: true, base: "/project" } }
+    let scene = ui.Scene.open<Action>(1024, 560.0, 500.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => draw(.Main, s, mut v) })
+    let controls = ui.key("serum").child("desktop").child("file-dialog").child("actions")
+    for key in ["path", "accept", "cancel"] {
+        let .Some(rect) = scene.rect_of(controls.child(key)) else { assert false; return }
+        assert rect.w > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= 560.0
+    }
+}
+
+test "Serum New File creates in the browsed folder without clobbering files or dirty tabs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/app/src")?
+        std.sys.Fs.write_atomic("/app/src/taken.txt", "keep")?
+        let s = Editor { root: "/app", folder: "/app/src", doc: serum.document("/app/draft", "draft"),
+            fields: [ui.TextField { value: "draft" }] }
+        s.doc.dirty = true
+        let cmds = ui.Cmds.new<Action>()
+        file_update(mut s, .New, mut cmds)
+        assert s.file.open
+        for bad in ["", ".", "..", "../escape", "dir/doc", ".git", "taken.txt"] {
+            file_update(mut s, .Input(bad.clone()), mut cmds)
+            file_update(mut s, .Accept, mut cmds)
+            assert s.file.open && !s.file.issue.is_empty() && s.doc.dirty
+        }
+        assert std.sys.Fs.read_text("/app/src/taken.txt")? == "keep"
+        assert !(std.sys.Fs.exists("/app/escape") ?? true)
+        file_update(mut s, .Input("λ.blood"), mut cmds)
+        file_update(mut s, .Accept, mut cmds)
+        assert !s.file.open && s.doc.path == "/app/src/λ.blood" && s.fields.len() == 1
+        assert std.sys.Fs.read_text("/app/src/λ.blood")?.is_empty()
+        assert s.files.len() == 2 && tab_dirty(s, "/app/draft")
+        file_update(mut s, .Accept, mut cmds)
+        assert s.tabs.order.len() == 2
+    }
+}
+
+test "Serum Open Folder protects parked drafts and the shell and switches only to a readable directory" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/app/src")?
+        std.sys.Fs.make_dir_all("/next")?
+        std.sys.Fs.write_atomic("/next/plain", "abc")?
+        std.sys.Fs.write_atomic("/app/doc", "doc")?
+        let s = Editor { root: "/app", folder: "/app/src", doc: serum.document("/app/draft", "unsaved"),
+            fields: [ui.TextField { value: "unsaved" }] }
+        s.doc.dirty = true
+        open_editor_path(mut s, "/app/doc")
+        let cmds = ui.Cmds.new<Action>()
+        file_update(mut s, .Folder, mut cmds)
+        file_update(mut s, .Input("/next"), mut cmds)
+        file_update(mut s, .Accept, mut cmds)
+        assert s.file.open && s.root == "/app" && tab_dirty(s, "/app/draft")
+        file_update(mut s, .Cancel, mut cmds)
+        assert !s.file.open && s.doc.path == "/app/doc"
+        resume_tab(mut s, "/app/draft")
+        s.doc.dirty = false
+        s.terminal = TerminalState { active: true, id: 4 }
+        file_update(mut s, .Folder, mut cmds)
+        file_update(mut s, .Input("/next"), mut cmds)
+        file_update(mut s, .Accept, mut cmds)
+        assert s.file.open && s.root == "/app" && s.file.issue.contains("shell")
+        s.terminal.active = false
+        for bad in ["/next/plain", "/missing", ""] {
+            file_update(mut s, .Input(bad.clone()), mut cmds)
+            file_update(mut s, .Accept, mut cmds)
+            assert s.file.open && s.root == "/app" && !s.file.issue.is_empty()
+        }
+        file_update(mut s, .Input("../../next"), mut cmds)
+        file_update(mut s, .Accept, mut cmds)
+        assert !s.file.open && s.root == "/next" && s.folder == "/next"
+        assert s.files.len() == 1 && s.files[0].name == "plain"
+        assert s.tabs.order.is_empty() && s.fields.is_empty() && s.doc.path.is_empty()
+        assert s.terminal.id == 4 && !s.terminal.open
+    }
+}

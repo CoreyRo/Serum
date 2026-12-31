@@ -1,0 +1,87 @@
+name: Verify and package Serum
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_CPU: x86-64
+  AORTA_NO_UPDATE_CHECK: '1'
+
+jobs:
+  windows:
+    if: github.repository == 'CoreyRo/Serum' && github.event.repository.private == true && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Windows, X64, serum]
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Scan the workspace and test the native scanner gate
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          pwsh -NoProfile -File ./scripts/scan-blood.ps1 -Project .
+          pwsh -NoProfile -File ./scripts/test-scan-blood.ps1
+      - name: Test, build and package in the x64 developer shell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Visual Studio x64 build tools missing.' }
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $env:BLOOD_CC = "$env:ProgramFiles\LLVM\bin\clang.exe"
+          $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH"
+          if ((blood --version) -cnotmatch '^blood 0\.0\.28(?:\s|$)') { throw 'Serum requires Blood 0.0.28.' }
+          blood pkg fetch
+          pwsh -NoProfile -File ./scripts/test-windows.ps1
+          pwsh -NoProfile -File ./scripts/build-windows.ps1
+          pwsh -NoProfile -File ./scripts/package-windows.ps1
+          pwsh -NoProfile -File ./scripts/package-inno.ps1 -Version 0.1.0
+          pwsh -NoProfile -File ./scripts/test-install-windows.ps1
+      - name: Stage private Windows CI artifacts
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $records = foreach ($file in 'Serum-windows-x86_64.zip', 'Serum-Setup-windows-x86_64.exe') {
+            $expected = (Get-FileHash -LiteralPath "dist/$file" -Algorithm SHA256).Hash.ToLowerInvariant() + "  $file"
+            if ((Get-Content -LiteralPath "dist/$file.sha256" -Raw).Trim() -cne $expected) { throw "Checksum mismatch for $file." }
+            $expected
+          }
+          Copy-Item -LiteralPath scripts/install.ps1 -Destination dist/install.ps1
+          $installerHash = (Get-FileHash -LiteralPath dist/install.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
+          @($records; "$installerHash  install.ps1") | Set-Content -LiteralPath dist/SHA256SUMS.txt -Encoding utf8NoBOM
+      - name: Smoke-test the installed Windows package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "serum-smoke-$([guid]::NewGuid())"
+          pwsh -NoProfile -File ./dist/install.ps1 -Local (Resolve-Path ./dist)
+          $app = Start-Process -FilePath "$env:LOCALAPPDATA\Programs\SerumCLI\Serum.exe" -ArgumentList '--version' -PassThru -WindowStyle Hidden
+          try {
+            if (!$app.WaitForExit(15000)) { $app.Kill($true); throw 'Installed Serum version smoke timed out.' }
+            if ($app.ExitCode -ne 0) { throw 'Installed Serum version smoke failed.' }
+          } finally { $app.Dispose() }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: serum-windows-x86_64
+          path: |
+            dist/Serum-windows-x86_64.zip
+            dist/Serum-windows-x86_64.zip.sha256
+            dist/Serum-Setup-windows-x86_64.exe
+            dist/Serum-Setup-windows-x86_64.exe.sha256
+            dist/install.ps1
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  linux:
+    needs: windows
+    uses: ./.github/workflows/linux.yml

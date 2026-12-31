@@ -1,0 +1,96 @@
+namespace serumapp
+
+test "Serum explorer expands nested folders without changing the active draft or accepting outside paths" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/repo/core/docs")?
+        std.sys.Fs.make_dir_all("/repo/tools")?
+        std.sys.Fs.make_dir_all("/other")?
+        std.sys.Fs.write_atomic("/repo/core/docs/report.blood", "fn report() {}")?
+        std.sys.Fs.write_atomic("/repo/tools/report.blood", "fn other() {}")?
+        let s = Editor { root: "/repo", folder: "/repo", doc: serum.document("/repo/core/docs/report.blood", "draft") }
+        s.doc.dirty = true
+        browse(mut s, "/repo")
+        assert s.explorer.rows.len() == 3
+        explorer_update(mut s, .Toggle("/other"))
+        assert s.folder == "/repo" && s.explorer.expanded.is_empty()
+        explorer_update(mut s, .Toggle("/repo/core"))
+        explorer_update(mut s, .Toggle("/repo/core/docs"))
+        assert s.explorer.rows[3].file.path == s.doc.path && s.explorer.rows[3].depth == 3
+        explorer_update(mut s, .Toggle("/repo/core"))
+        assert s.explorer.rows.len() == 3 && s.folder == "/repo"
+        explorer_update(mut s, .Toggle("/repo/core"))
+        assert s.explorer.rows[3].file.path == s.doc.path && s.explorer.rows[3].depth == 3
+        explorer_update(mut s, .Toggle("/repo/tools"))
+        assert s.explorer.rows[5].file.path == "/repo/tools/report.blood"
+        assert s.doc.dirty && serum.document_text(s.doc) == "draft"
+        explorer_update(mut s, .Collapse)
+        assert s.explorer.rows.len() == 3
+        explorer_update(mut s, .Toggle("/repo"))
+        assert s.explorer.rows.len() == 1 && !s.explorer.rows[0].open
+        explorer_update(mut s, .Toggle("/repo"))
+        assert s.explorer.rows.len() == 3 && s.explorer.rows[0].open
+        assert s.doc.path == "/repo/core/docs/report.blood"
+    }
+}
+
+test "Serum explorer outline points at live declarations and counts lines from zero" {
+    let doc = serum.document("core.blood", "pub struct Document {\n}\n\n// fn ignore()\npriv fn open_doc() {}\npub fn Document.read<T>() {}")
+    let rows = explorer_symbols(doc)
+    assert rows.len() == 3 && rows[0].label == "Document" && !rows[0].function
+    assert rows[1].line == 4 && rows[1].label == "open_doc" && rows[1].function
+    assert rows[2].line == 5 && rows[2].label == "Document.read"
+    let notes = explorer_symbols(serum.document("intro.md", "# Welcome\nbody\n## 中文"))
+    assert notes.len() == 2 && notes[1].label == "中文" && notes[1].line == 2
+}
+
+test "Serum explorer bounds long Unicode paths at narrow and desktop widths" {
+    let name = "日本語".repeat(40)
+    let path = "/src/$name.blood"
+    let s = Editor { root: "/src", folder: "/src", doc: serum.document(path, "fn main() {}") }
+    s.explorer.rows.push(ExplorerEntry { file: serum.ProjectFile { name: "$name.blood", path: path.clone(), dir: false }, depth: 27 })
+    let widths: [f32; 3] = [680.0, 850.0, 1280.0]
+    for w in widths {
+        let scene = ui.Scene.open<Action>(240, w, 510.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v =>
+            v.row("panes", ui.Box.fill()) { mut v =>
+                explorer_view(s.themes.active, s, mut v)
+                v.rect("source", ui.Box.fill())
+            }
+        })
+        let base = ui.key("panes").child("explorer")
+        let .Some(panel) = scene.rect_of(base) else { assert false; return }
+        assert panel.w == explorer_width(w) && panel.w <= w * 0.30
+        let row = base.child("tree").child(path)
+        assert scene.control(row).is_some() && scene.rect_of(row.child("mark")).is_some()
+        let .Some(name_box) = scene.rect_of(row.child("entry").child("name")) else { assert false; return }
+        assert name_box.w > 22.0 && name_box.x + name_box.w <= panel.x + panel.w
+        assert scene.control(base.child("header").child("new")).is_some()
+        assert scene.control(base.child("header").child("more")).is_some()
+        let outline = base.child("outline")
+        let symbol = outline.child("symbols-$path").child("symbol-0")
+        assert scene.control(symbol).is_some() && scene.rect_of(symbol.child("mark")).is_some()
+        for key in [base.child("rule"), base.child("divider"), outline.child("rule")] {
+            let .Some(line) = scene.rect_of(key) else { assert false; return }
+            assert line.h == 1.0 && line.w == panel.w
+        }
+        let .Some(icon) = scene.rect_of(row.child("entry").child("icon")) else { assert false; return }
+        assert icon.x + icon.w < name_box.x
+        assert std.f32.abs((icon.y + icon.h / 2.0) - (name_box.y + name_box.h / 2.0)) <= 1.0
+        let .Some(toggle) = scene.rect_of(outline.child("toggle")) else { assert false; return }
+        let .Some(heading) = scene.rect_of(outline.child("toggle").child("heading")) else { assert false; return }
+        assert std.f32.abs((toggle.y + toggle.h / 2.0) - (heading.y + heading.h / 2.0)) <= 1.0
+    }
+}
+
+test "Serum explorer keeps selected labels readable on imported light and dark rails" {
+    for pa in [SerumTheme {}, SerumTheme { bg: 0xffffff, rail: 0xfdfdfd, selected: 0xffffff, text: 0x222222, title: 0xffffff, accent: 0xeeeeee },
+        SerumTheme { bg: 0x000000, rail: 0x090909, selected: 0x0a0a0a, title: 0x141414, accent: 0x303030 }] {
+        let rail = chrome_surface(pa)
+        let picked = explorer_selection(pa)
+        assert chrome_contrast(rail, explorer_ink(rail, pa.title)) >= 4.5
+        assert chrome_contrast(picked, explorer_ink(picked, pa.title)) >= 4.5
+        assert chrome_contrast(picked, explorer_ink(picked, pa.accent)) >= 4.5
+        assert picked != rail
+    }
+}

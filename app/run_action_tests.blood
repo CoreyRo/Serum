@@ -1,0 +1,89 @@
+namespace serumapp
+
+test "Serum run review sends only the confirmed command and preserves the terminal draft" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("serum-reviewed-command")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let folder = serum.project_path(temp.join("project with spaces")?)
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic(std.path.join(folder, "package.blood"), "Package {}")?
+        let compiler = serum.project_path(temp.join(if std.path.host_flavor() is .Windows { "blood.exe" } else { "blood" })?)
+        std.sys.Fs.write_atomic(compiler, "offline fixture")?
+        let state = Editor { root: folder.clone(), folder: folder.clone(), doc: serum.document("", "") }
+        let requests = std.sync.Channel.unbounded<TerminalRequest>()
+        defer std.sync.Channel.release(move requests)
+        run_update(mut state, .Review, requests)
+        assert state.run.open && requests.len() == 0
+        state.run.compiler = compiler.clone()
+        state.run.available = true
+        run_update(mut state, .Pick("build"), requests)
+        let generation = state.run.generation
+        run_update(mut state, .Execute(generation, "run"), requests)
+        run_update(mut state, .Execute(generation + 1, "build"), requests)
+        assert requests.len() == 0 && state.run.open
+        state.terminal.active = true
+        run_update(mut state, .Execute(generation, "build"), requests)
+        assert requests.len() == 0 && state.run.notice.contains("active terminal")
+        state.terminal.active = false
+        state.terminal.input = "pending manual input"
+        run_update(mut state, .Execute(generation, "build"), requests)
+        let job = requests.try_recv()?
+        assert job.op is .Run(cwd, path, verb) && cwd == folder && path == compiler && verb == "build"
+        assert state.terminal.command && state.terminal.input == "pending manual input" && !state.run.open
+        run_update(mut state, .Execute(generation, "build"), requests)
+        assert requests.len() == 0
+    }
+}
+
+test "Serum run review rejects project executables stale roots and unreviewed verbs" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("serum-run-boundary")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = serum.project_path(temp.path())
+        let name = if std.path.host_flavor() is .Windows { "blood.exe" } else { "blood" }
+        let local = serum.project_path(temp.join(name)?)
+        std.sys.Fs.write_atomic(local, "fixture")?
+        assert !run_compiler_allowed(root, local) && !run_compiler_allowed(root, name)
+        let state = Editor { root: root.clone(), folder: root.clone(), doc: serum.document("", "") }
+        let requests = std.sync.Channel.unbounded<TerminalRequest>()
+        defer std.sync.Channel.release(move requests)
+        run_update(mut state, .Review, requests)
+        assert state.run.notice.contains("package.blood") && !run_manifest(root)
+        run_update(mut state, .Pick("run && other"), requests)
+        assert state.run.verb == "run"
+        std.sys.Fs.write_atomic(temp.join("workspace.blood")?, "Workspace {}")?
+        assert run_manifest(root)
+        state.root = std.path.join(root, "other")
+        run_update(mut state, .Execute(state.run.generation, "run"), requests)
+        assert requests.len() == 0 && state.run.notice.contains("changed")
+        run_update(mut state, .Cancel, requests)
+        assert !state.run.open && requests.len() == 0
+    }
+}
+
+test "Serum run review pins installed Linux compiler links and rejects project links in both directions" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let root = "/work/project"
+        std.sys.Env.Test.set("BLOOD_BIN", "blood")
+        assert run_compiler_path(root).is_empty()
+        if std.path.host_flavor() is .Posix {
+            for dir in [root.clone(), "/opt/blood", "/usr/local/bin"] { std.sys.Fs.make_dir_all(dir)? }
+            let target = "/opt/blood/blood"
+            let launcher = "/usr/local/bin/blood"
+            let local = "/work/project/blood"
+            std.sys.Fs.write_atomic(target, "installed fixture")?
+            std.sys.Fs.symlink(target, launcher)?
+            std.sys.Env.Test.set("BLOOD_BIN", launcher)
+            assert run_compiler_path(root) == target
+            std.sys.Fs.symlink(target, local)?
+            std.sys.Env.Test.set("BLOOD_BIN", local)
+            assert run_compiler_path(root).is_empty()
+            std.sys.Fs.remove(local)?
+            std.sys.Fs.write_atomic(local, "project fixture")?
+            std.sys.Fs.remove(launcher)?
+            std.sys.Fs.symlink(local, launcher)?
+            std.sys.Env.Test.set("BLOOD_BIN", launcher)
+            assert run_compiler_path(root).is_empty()
+        }
+    }
+}

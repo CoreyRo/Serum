@@ -1,0 +1,154 @@
+namespace serumapp
+
+test "Serum source view clips at the pane edge without shrinking individual code tokens" {
+    let line = "pub fn highest(first: Observation, second: Observation) -> Observation {"
+    let s = source_fixture("/project/station.blood", "\npub fn highest()\n$line\n")
+    let scene = ui.Scene.open<Action>(1024, 680.0, 550.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+    let editor = source_scope(s)
+    let page = editor.child("page-0")
+    let short = page.child("row-1").child("paint").child("tokens")
+    let long = page.child("row-2").child("paint").child("tokens")
+    let .Some(small) = scene.rect_of(short.child("token-7")) else { assert false; return }
+    let .Some(full) = scene.rect_of(long.child("token-7")) else { assert false; return }
+    assert small.w == full.w && small.x == full.x && full.w > 20.0
+    let .Some(field) = scene.rect_of(page.child("row-2").child("code")) else { assert false; return }
+    let .Some(last) = scene.rect_of(long.child("token-${line.len()-1}")) else { assert false; return }
+    assert last.x + last.w > field.x + field.w
+    assert scene.control(page.child("row-2").child("code")).is_some()
+    assert scene.rect_of(editor.child("minimap-rule")).is_none()
+    for width in [680.0f32, 1200.0] {
+        let frame = ui.Scene.open<Action>(1024, width, 550.0)
+        let _ = frame.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+        for i in 0..4 {
+            let .Some(rule) = frame.rect_of(page.child("row-$i").child("paint").child("gutter-rule")) else { assert false; return }
+            assert rule.w == 1.0 && rule.h == 24.0
+        }
+        if width > 1000.0 {
+            let .Some(map_rule) = frame.rect_of(editor.child("minimap-rule")) else { assert false; return }
+            let .Some(map) = frame.rect_of(editor.child("minimap")) else { assert false; return }
+            assert map_rule.w == 1.0 && map_rule.h == map.h && map_rule.x + map_rule.w == map.x
+        }
+    }
+}
+
+priv fn source_fixture(path: str, text: str) -> Editor {
+    let s = Editor { root: "/project", folder: "/project", doc: serum.document(path, text) }
+    for line in s.doc.lines { s.fields.push(ui.TextField { value: line.clone() }) }
+    s
+}
+
+priv fn source_test_draw(s: Editor, mut v: ui.View<Action>) { draw(.Main, s, mut v) }
+
+priv fn source_test_update(mut s: Editor, move action: Action, move cmds: ui.Cmds<Action>) -> ui.Cmds<Action> {
+    provide { std.sys.MemFs, std.sys.Env.Test } { update(mut s, move action, mut cmds) }
+    move cmds
+}
+
+test "Serum source view tokenizes Blood roles with UTF8 byte boundaries and no node explosion" {
+    let path = "/project/document.blood"
+    let line = "pub fn reading(port: u64) -> str { return \"café 猫 //\" } // tail"
+    let state = ""
+    let spans = source_spans(line, source_syntax(path), mut state)
+    let joined = ""
+    let functions: u64 = 0
+    for span in spans {
+        assert span.start == joined.len() && span.start < span.end
+        let word = line[span.start..span.end]
+        joined.push(word)
+        if word == "reading" { assert span.role == .Function; functions += 1 }
+        if word == "port" { assert span.role == .Property }
+        if word == "u64" { assert span.role == .TypeName }
+        if span.role == .String { assert word == "\"café 猫 //\"" }
+    }
+    assert joined == line && spans[0].role == .Keyword && functions == 1
+    assert spans[spans.len()-1].role == .Comment
+    let dense = ""
+    for _ in 0..500 { dense.push("let Δ = 42; ") }
+    let runs = source_spans(dense, source_syntax(path), mut state)
+    assert runs.len() <= 96 && runs[runs.len()-1].end == dense.len()
+    assert source_spans("", source_syntax(path), mut state).is_empty()
+    let theme = SerumTheme { type_name: 0xabcdef, function: 0x456789, string: 0x112233 }
+    assert source_ink(theme, .TypeName) == 0xabcdef && source_ink(theme, .Function) == 0x456789
+    assert source_ink(theme, .String) == 0x112233 && source_ink(theme, .Comment) == theme.comment
+}
+
+test "Serum source view keeps quoted comments and block state across page boundaries" {
+    let raw = "let name = \"/* value */\";\n"
+    for _ in 0..98 { raw.push("// header\n") }
+    raw.push("/* open\ninside\n*/ let answer = 42;\n")
+    let s = source_fixture("/project/example.rs", raw)
+    let page = source_page(s, 100, 103)
+    assert page.len() == 3 && page[0][0].role == .Comment && page[1][0].end == 2
+    assert page[1][2].role == .Keyword && page[2].is_empty()
+    let state = ""
+    let config = source_spans("\"host\": \"local\"", source_syntax("/project/settings.json"), mut state)
+    assert config[0].role == .Property && config[config.len()-1].role == .String
+    let plain = source_spans("let n = 3", source_syntax("notes.txt"), mut state)
+    assert plain.len() == 1 && plain[0].role == .Text
+}
+
+test "Serum source view preserves blank rows IME and native UTF8 selection through redraw" {
+    let s = source_fixture("/project/demo.blood", "pub fn demo()\r\n\r\nlet café = 1\r\n")
+    assert s.fields.len() == 4
+    s.fields[0].select(3, 0)
+    s.fields[0].preedit("猫", 0, 3)
+    let scene = ui.Scene.open<Action>(1024, 1200.0, 760.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+    let group = source_scope(s)
+    let page = group.child("page-0")
+    assert scene.rect_of(group.child("minimap")).is_some()
+    for i in 0..4 {
+        let row = page.child("row-$i")
+        let .Some(rect) = scene.rect_of(row.child("code")) else { assert false; return }
+        assert rect.w > 0.0 && rect.h == 24.0
+        assert scene.rect_of(row.child("paint").child("number")).is_some()
+        assert scene.rect_of(row.child("paint").child("tokens")).is_some() == (i == 2)
+    }
+    assert s.fields[0].marked_line == "猫 fn demo()" && s.fields[0].selection.anchor == 3
+    assert s.fields[1].value.is_empty() && s.fields[3].value.is_empty()
+    assert serum.document_text(s.doc) == s.doc.original && !s.doc.dirty
+    s.fields[0].unmark()
+    let id = page.child("row-2").child("code")
+    let .Some(box) = scene.rect_of(id) else { assert false; return }
+    let x = box.x + 102.0
+    let y = box.y + box.h / 2.0
+    scene.input_with(mut s, .Down { x, y }, source_test_draw, source_test_update)
+    scene.input_with(mut s, .Up { x, y }, source_test_draw, source_test_update)
+    assert scene.focused() == id && source_selection(mut s, scene)
+    assert s.active_line == 2 && s.fields[2].selection.caret > 0
+    let caret = s.fields[2].selection.caret
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+    assert scene.focused() == id && scene.rect_of(page.child("row-2").child("paint").child("tokens")).is_none()
+    scene.input_with(mut s, .Key { key: .Left, mods: ui.Mods { shift: true } }, source_test_draw, source_test_update)
+    assert source_selection(mut s, scene) && s.fields[2].selection.anchor == caret
+    assert s.fields[2].selection.caret < caret && !s.doc.dirty
+    s.settings.prefs.line_numbers = false
+    s.settings.prefs.line_height = 30
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+    assert scene.rect_of(page.child("row-2").child("paint").child("number")).is_none()
+    let .Some(next) = scene.rect_of(id) else { assert false; return }
+    assert next.h == 30.0 && scene.focused() == id
+}
+
+test "Serum source view draws real line fields and routes jumps on page two" {
+    let text = ""
+    for _ in 0..100 { text.push("fn f()\n") }
+    let s = source_fixture("/project/lines.blood", text)
+    s.page = 1
+    s.active_line = 100
+    let scene = ui.Scene.open<Action>(512, 880.0, 640.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+    let group = source_scope(s)
+    let page = group.child("page-1")
+    assert scene.control(page.child("pages").child("prev")).is_some()
+    assert scene.control(page.child("pages").child("next")).is_none()
+    assert scene.control(page.child("row-100").child("code")).is_some()
+    assert scene.rect_of(group.child("minimap")).is_none()
+    assert s.fields[100].value.is_empty() && serum.document_text(s.doc) == text
+}

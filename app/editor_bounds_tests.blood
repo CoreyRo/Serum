@@ -1,0 +1,84 @@
+namespace serumapp
+
+test "desktop bounds Serum edits across three pages and reopens exact mixed bytes" {
+    provide { std.sys.MemFs, std.sys.Env.Snapshot } {
+        std.sys.Fs.make_dir_all("/src")?
+        let source = ""
+        let expected = ""
+        for i in 0..306 {
+            let ending = if i % 3 == 0 { "\r\n" } else { "\n" }
+            let prefix = if i == 100 || i == 200 || i == 300 { "✓" } else { "" }
+            source.push("界$i$ending")
+            expected.push("$prefix界$i$ending")
+        }
+        std.sys.Fs.write_atomic("/src/file", source)?
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+        open_editor_path(mut s, "/src/file")
+        let cmds = ui.Cmds.new<Action>()
+        for i in [100u64, 200, 300] {
+            update(mut s, .Jump(i-1, source_scope(s)), mut cmds)
+            update(mut s, .Jump(i, source_scope(s)), mut cmds)
+            assert s.page == i/100 && s.active_line == i
+            update(mut s, .Change(i, ui.FieldChange { operation: .Type, selection: s.fields[i].selection, text: "✓" }, source_scope(s)), mut cmds)
+        }
+        update(mut s, .Save, mut cmds)
+        assert !s.doc.dirty && std.sys.Fs.read_text("/src/file")? == expected
+        remove_editor_tab(mut s, "/src/file")
+        open_editor_path(mut s, "/src/file")
+        assert serum.document_text(s.doc) == expected
+    }
+}
+
+test "desktop bounds Serum rejects size and line overruns without replacing the draft" {
+    provide { std.sys.MemFs, std.sys.Env.Snapshot } {
+        std.sys.Fs.make_dir_all("/src")?
+        std.sys.Fs.write_atomic("/src/original", "disk")?
+        std.sys.Fs.write_atomic("/src/other", "ok")?
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+        open_editor_path(mut s, "/src/original")
+        let cmds = ui.Cmds.new<Action>()
+        for many_lines in [false, true] {
+            let payload = if many_lines { Vec.filled<u8>(30000, 10) } else { Vec.filled<u8>(1048577, 65) }
+            let value = std.text.from_utf8(payload)?
+            let issue = if many_lines { "30,000" } else { "1 MiB" }
+            let _ = change_span(mut s, 0, 0, s.fields.len()-1, s.fields[s.fields.len()-1].value.len(), value)
+            std.sys.Fs.write_atomic("/src/rejected", value)?
+            open_editor_path(mut s, "/src/rejected")
+            assert s.status.contains(issue) && s.doc.dirty && s.doc.path == "/src/original"
+            update(mut s, .Save, mut cmds)
+            assert s.status.contains(issue) && s.doc.original == "disk" && std.sys.Fs.read_text("/src/original")? == "disk"
+            open_editor_path(mut s, "/src/other")
+            open_editor_path(mut s, "/src/original")
+            assert s.doc.dirty && serum.document_text(s.doc) == value
+        }
+    }
+}
+
+test "desktop bounds Serum quick open reaches every tab and refuses the 65th" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/src")?
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+        let cmds = ui.Cmds.new<Action>()
+        for i in 0..65 {
+            let path = "/src/row-$i.txt"
+            std.sys.Fs.write_atomic(path, "file-$i")?
+            open_editor_path(mut s, path)
+            if i == 0 { let _ = change_span(mut s, 0, 0, 0, 0, "draft ") }
+        }
+        assert s.tabs.order.len() == 64 && s.doc.path == "/src/row-63.txt" && s.status.contains("64")
+        s.file = FileState { open: true, base: "/src", value: "new.txt" }
+        dialog_create(mut s)
+        assert s.file.issue.contains("64") && (try std.sys.Fs.lstat("/src/new.txt")).is_err()
+        s.file = FileState {}
+        for i in 0..64 {
+            let name = "row-$i.txt"
+            let _ = command_update(mut s, .Files, mut cmds)
+            let _ = command_update(mut s, .Query(name.clone()), mut cmds)
+            let .Some(.Open(path)) = command_update(mut s, .Accept, mut cmds) else { assert false; return }
+            open_editor_path(mut s, path)
+            assert s.doc.path == "/src/$name" && s.tabs.order.len() == 64
+            if i == 0 { assert s.doc.dirty && serum.document_text(s.doc) == "draft file-0" }
+        }
+        assert std.sys.Fs.read_text("/src/row-0.txt")? == "file-0"
+    }
+}

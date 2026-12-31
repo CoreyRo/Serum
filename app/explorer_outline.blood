@@ -1,0 +1,91 @@
+namespace serumapp
+
+priv struct ExplorerSymbol { label: str, line: u64, function: bool }
+
+priv fn explorer_symbols(doc: serum.Document) -> Vec<ExplorerSymbol> {
+    let symbols: Vec<ExplorerSymbol> = []
+    let markdown = std.text.ascii_lower_str(doc.path).ends_with(".md")
+    for i in 0..doc.lines.len() {
+        let line = doc.lines[i].trim()
+        if line.is_empty() { continue }
+        if markdown {
+            let level: u64 = 0
+            while level < line.len() && line.byte(level) == 35 { level += 1 }
+            if level > 0 && level <= 6 && level < line.len() && line.byte(level) == 32 {
+                symbols.push(ExplorerSymbol { line: i, label: line[level+1..line.len()].trim(), function: false })
+            }
+            continue
+        }
+        let start: u64 = 0
+        for prefix in ["pub ", "priv ", "async "] {
+            if line[start..line.len()].starts_with(prefix) { start += prefix.len() }
+        }
+        for word in ["fn ", "struct ", "enum ", "class ", "function ", "def ", "type "] {
+            if !line[start..line.len()].starts_with(word) { continue }
+            let first = start + word.len()
+            let end = first
+            while end < line.len() {
+                let c = line.byte(end)
+                if c <= 32 || c == 40 || c == 60 || c == 58 || c == 123 || c == 61 { break }
+                end += 1
+            }
+            if end > first {
+                symbols.push(ExplorerSymbol { label: line[first..end].clone(), line: i, function: word == "fn " || word == "function " || word == "def " })
+            }
+            break
+        }
+    }
+    symbols
+}
+
+priv fn explorer_outline(pa: SerumTheme, s: Editor, width: f32, mut v: ui.View<Action>) {
+    let closed = s.explorer.outline_closed
+    let height = if closed { 40.0 } else { std.num.max(92.0, std.num.min(310.0, v.height() * 0.32)) }
+    let base = chrome_surface(pa)
+    let ink = explorer_ink(base, pa.title)
+    let subtle = explorer_ink(base, pa.muted)
+    let title = chrome_type(mut v, ink, 15.0)
+    let text = chrome_type(mut v, explorer_ink(base, pa.text), 14.0)
+    let muted = chrome_type(mut v, subtle, 13.0)
+    let hover = v.style(ui.Style { hover_bg: .Some(color(serum_mix(base, ink, 0.08))), radius: 4.0 })
+    v.col("outline", ui.Box { h: .Fixed { pt: height } }) { mut v =>
+        v.row("toggle", ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, gap: 8.0, pad: ui.Insets.xy(15.0, 0.0), style: hover }) { mut v =>
+            serum_icon(mut v, "arrow", if closed { "right" } else { "down" }, 12.0, ink)
+            v.text_box("heading", "Outline", .Fill, .Hug, title)
+            serum_icon(mut v, "list", "list", 17.0, ink)
+        }
+        v.on_click(.Explorer(.Outline))
+        v.describe_click_label(if closed { "Show outline" } else { "Hide outline" })
+        if !closed {
+            chrome_divider(pa, mut v, "rule", false)
+            let items = explorer_symbols(s.doc)
+            let active = s.doc.lines.len()
+            for item in items {
+                if item.line > s.active_line { break }
+                active = item.line
+            }
+            let selected = explorer_selection(pa)
+            let current = v.style(ui.Style { bg: .Some(color(selected)), radius: 4.0 })
+            let selected_text = chrome_type(mut v, explorer_ink(selected, pa.title), 14.0)
+            let mark = v.style(ui.Style { bg: .Some(color(explorer_ink(selected, pa.accent))) })
+            v.scroll("symbols-${s.doc.path}", ui.Box { h: .Fill, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                if items.is_empty() { v.text_box("none", "No symbols", .Fill, .Hug, muted) }
+                for item in items {
+                    let label = explorer_label(mut v, item.label, width - 76.0)
+                    let picked = active == item.line
+                    let bg = if picked { selected } else { base }
+                    v.row("symbol-${item.line}", ui.Box { h: .Fixed { pt: 29.0 }, align: .Center, style: if picked { current } else { hover } }) { mut v =>
+                        if picked { v.rect("mark", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 22.0 }, style: mark }) }
+                        v.rect("indent", ui.Box { w: .Fixed { pt: if picked { 25.0 } else { 28.0 } } })
+                        serum_icon(mut v, "kind", if item.function { "fn" } else { "box" }, 16.0,
+                            serum_readable(bg, if item.function { pa.function } else { pa.string }, explorer_ink(bg, pa.text)))
+                        v.rect("gap", ui.Box { w: .Fixed { pt: 10.0 } })
+                        v.text_box("label", label, .Fill, .Hug, if picked { selected_text } else { text })
+                    }
+                    v.on_click(.Jump(item.line, source_scope(s)))
+                    v.describe_click_label("Go to ${item.label}, line ${item.line + 1}")
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,166 @@
+namespace serumapp
+
+priv fn merge_button(key: str, label: str, active: bool, style: ui.StyleId, muted: ui.StyleId,
+    move action: MergeAction, mut v: ui.View<Action>) {
+    if active {
+        v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, style, .Merge(move action))
+        v.describe_click_label(label)
+    } else {
+        v.text_box(key, label, .Hug, .Fixed { pt: 28.0 }, muted)
+        v.describe(ui.DISABLED, label)
+    }
+}
+
+priv fn merge_side_header(pa: SerumTheme, key: str, title: str, branch: str, tint: u32,
+    compact: bool, compare: bool, generation: u64, button: ui.StyleId, mut v: ui.View<Action>) {
+    let panel = v.style(ui.Style { bg: .Some(color(serum_mix(pa.surface, tint, 0.16))), clip_children: true })
+    let heading = chrome_type(mut v, pa.title, 15.0)
+    let label = chrome_type(mut v, pa.muted, 12.0)
+    v.col(key, ui.Box { w: .Fill, style: panel, gap: 2.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+        v.row("heading", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+            v.text_box("title", title, .Fill, .Hug, heading)
+            if !compact && !compare {
+                merge_button("all", "Take All $title", true, button, label, .AcceptAll(generation, key.clone()), mut v)
+            }
+        }
+        if !branch.is_empty() { v.text_box("branch", branch, .Fill, .Hug, label) }
+        if compact && !compare {
+            merge_button("all", "Take All $title", true, button, label, .AcceptAll(generation, key.clone()), mut v)
+        }
+    }
+}
+
+priv fn merge_cell(key: str, lines: Vec<str>, index: Option<u64>, bg: ui.StyleId, font: ui.Font,
+    ink: Map<u32, ui.StyleId>, rules: SourceSyntax, pa: SerumTheme, nums: ui.StyleId, height: f32,
+    mut delimiter: str, mut v: ui.View<Action>) {
+    v.row(key, ui.Box { h: .Fixed { pt: height }, w: .Fill, style: bg, align: .Center, gap: 5.0 }) { mut v =>
+        let .Some(i) = index else { return }
+        v.text_box("number", "${i+1}", .Fixed { pt: 43.0 }, .Hug, nums)
+        let line = lines[i]
+        // The pane clips after its right edge. Bound token declarations on unusually long lines.
+        let prefix = line[0..line.floor_char_boundary(std.num.min(line.len(), 384))]
+        let tokens = source_spans(prefix, rules, mut delimiter)
+        v.row("code", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            for span in tokens {
+                let text = prefix[span.start..span.end]
+                let width = v.measure_text(text, font)
+                v.text_box("token-${span.start}", text, .Fixed { pt: width }, .Hug, ink.lookup(source_ink(pa, span.role)) ?? nums)
+            }
+        }
+    }
+}
+
+// Insert padding before the common suffix so matching trailing lines share a baseline.
+priv fn merge_line_index(row: u64, count: u64, total: u64, suffix: u64, first: u64) -> Option<u64> {
+    if row < count-suffix { return .Some(first+row) }
+    if row >= total-suffix && row < total { return .Some(first+row-(total-count)) }
+    .None
+}
+
+priv fn merge_comparison(pa: SerumTheme, s: Editor, hunk: serum.MergeHunk, button: ui.StyleId,
+    muted: ui.StyleId, compact: bool, mut v: ui.View<Action>) {
+    let current = hunk.start_line+1
+    let incoming = hunk.divider_line+1
+    let cur_count = (if hunk.has_base { hunk.base_line } else { hunk.divider_line })-current
+    let inc_count = hunk.end_line-incoming
+    let total = std.num.max(cur_count, inc_count)
+    let suffix: u64 = 0
+    while suffix < std.num.min(cur_count, inc_count) &&
+        s.doc.lines[current+cur_count-suffix-1] == s.doc.lines[incoming+inc_count-suffix-1] { suffix += 1 }
+    let gen = s.merge.generation
+    let green: u32 = 0x369868
+    let blue: u32 = 0x487ec4
+    let inc = v.style(ui.Style { bg: .Some(color(serum_mix(pa.bg, green, 0.19))), clip_children: true })
+    let cur = v.style(ui.Style { bg: .Some(color(serum_mix(pa.bg, blue, 0.19))), clip_children: true })
+    let same = v.style(ui.Style { bg: .Some(color(pa.surface)), clip_children: true })
+    let font = ui.Font.sized(s.settings.prefs.font_size.to_f32(), s.settings.prefs.font)
+    let nums = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.aligned(12.0, s.settings.prefs.font, .Right) })
+    let ink: Map<u32, ui.StyleId> = Map.new()
+    for role in [SourceRole.Text, .Keyword, .TypeName, .Function, .Property, .Operator, .Number, .String, .Comment] {
+        let rgb = source_ink(pa, role)
+        if !ink.contains(rgb) { ink.insert(rgb, v.style(ui.Style { color: .Some(color(rgb)), font })) }
+    }
+    let rules = source_syntax(s.doc.path)
+    let block_i = ""
+    let block_c = ""
+    v.row("merge-all", ui.Box { align: .Start, gap: 1.0 }) { mut v =>
+        merge_side_header(pa, "incoming", "Incoming", hunk.incoming_label, green, compact, s.merge.compare, gen, button, mut v)
+        merge_side_header(pa, "current", "Current", hunk.current_label, blue, compact, s.merge.compare, gen, button, mut v)
+    }
+    let pages = (std.num.max(1, total)-1)/50+1
+    let page = std.num.min(s.merge.page, pages-1)
+    if pages > 1 {
+        v.row("compare-pages", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            merge_button("back", "Earlier lines", page > 0, button, muted, .Page(gen, page-std.num.min(page, 1)), mut v)
+            v.text_box("range", "${page*50+1}–${std.num.min(total, (page+1)*50)} / $total", .Hug, .Hug, muted)
+            merge_button("more", "Later lines", page+1 < pages, button, muted, .Page(gen, page+1), mut v)
+        }
+    }
+    let row_h = s.settings.prefs.line_height.to_f32()
+    let limit: ui.Sizing = if s.merge.compare { ui.Sizing.Fill } else { .Fixed { pt: std.num.min(std.num.max(2, total).to_f32()*row_h, std.num.max(48.0, v.height()*0.20)) } }
+    v.scroll("compare-${hunk.start}-$page", ui.Box { h: limit, w: .Fill }) { mut v =>
+        if total == 0 { v.text_box("empty", "Both sides are empty.", .Fill, .Hug, muted) }
+        for row in page*50..std.num.min(total, (page+1)*50) {
+            let left = merge_line_index(row, inc_count, total, suffix, incoming)
+            let right = merge_line_index(row, cur_count, total, suffix, current)
+            let equal = if left is .Some(i) && right is .Some(j) { s.doc.lines[i] == s.doc.lines[j] } else { false }
+            v.row("row-$row", ui.Box { gap: 1.0, h: .Fixed { pt: row_h } }) { mut v =>
+                merge_cell("incoming", s.doc.lines, left, if equal || left.is_none() { same } else { inc }, font, ink,
+                    rules, pa, nums, row_h, mut block_i, mut v)
+                merge_cell("current", s.doc.lines, right, if equal || right.is_none() { same } else { cur }, font, ink,
+                    rules, pa, nums, row_h, mut block_c, mut v)
+            }
+        }
+    }
+    if !s.merge.compare {
+        v.row("merge-actions", ui.Box { gap: 5.0, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
+            for side in ["incoming", "current", "both"] {
+                let title = match side { "incoming" => "Take Incoming", "current" => "Take Current", _ => "Take Both" }
+                merge_button(side, title, true, button, muted, .Accept(gen, hunk.start, side.clone()), mut v)
+            }
+        }
+    }
+}
+
+priv fn merge_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
+    let gen = s.merge.generation
+    let count = s.merge.plan.hunks.len()
+    let selected = s.merge.hunk
+    let button = v.style(ui.Style { bg: .Some(color(pa.control)), color: .Some(color(pa.title)), hover_bg: .Some(color(pa.hover)),
+        pad: ui.Insets.xy(7.0, 4.0), radius: 4.0, font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let primary = v.style(ui.Style { bg: .Some(color(pa.accent)), color: .Some(color(pa.on_accent)),
+        pad: ui.Insets.xy(8.0, 4.0), radius: 4.0, font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let muted = chrome_type(mut v, pa.muted, 13.0)
+    let title = chrome_type(mut v, pa.title, 16.0)
+    let panel = v.style(ui.Style { bg: .Some(color(pa.rail)) })
+    let side = if s.show_explorer { explorer_width(v.width())+1.0 } else { 0.0 }
+    let compact = v.width()-53.0-side < 600.0
+    let bar = ui.Box { align: .Center, style: panel, gap: 5.0, pad: ui.Insets.xy(7.0, 4.0) }
+    v.row("merge-tools", bar) { mut v =>
+        v.text_box("title", if s.merge.compare { "Compare Changes" } else { "Merge Editor" }, .Fill, .Hug, title)
+        merge_button("mode", if s.merge.compare { "Open Merge Editor" } else { "Compare Changes" }, true, button, muted,
+            .Show(gen, !s.merge.compare), mut v)
+        merge_button("close", "Cancel", true, button, muted, .Close(gen), mut v)
+    }
+    if s.merge.plan.valid && count > 0 {
+        v.row("navigation", bar) { mut v =>
+            let label = if compact { "${selected+1}/$count · $count remaining" } else { "Conflict ${selected+1} of $count · $count remaining" }
+            v.text_box("remaining", label, .Fill, .Hug, muted)
+            merge_button("previous", "Previous", selected > 0, button, muted, .Select(gen, selected-std.num.min(1, selected)), mut v)
+            merge_button("next", "Next", selected+1 < count, button, muted, .Select(gen, selected+1), mut v)
+        }
+        merge_comparison(pa, s, s.merge.plan.hunks[selected], button, muted, compact, mut v)
+    } else {
+        v.row("summary", bar) { mut v =>
+            v.text_box("remaining", if s.merge.plan.valid { "0 conflicts remaining" } else { s.merge.plan.issue.clone() }, .Fill, .Hug, muted)
+        }
+    }
+    if s.merge.compare { return }
+    v.row("result-tools", bar) { mut v =>
+        v.text_box("title", "Result", .Fill, .Hug, title)
+        merge_button("undo", "Undo", s.merge.history.cursor > 0, button, muted, .Undo(gen), mut v)
+        merge_button("redo", "Redo", s.merge.history.cursor < s.merge.history.entries.len(), button, muted, .Redo(gen), mut v)
+        merge_button("finish", "Accept Merge", merge_can_finish(s), primary, muted, .Finish(gen), mut v)
+    }
+    source_view(pa, s, mut v)
+}

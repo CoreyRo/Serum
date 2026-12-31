@@ -1,0 +1,187 @@
+namespace serumapp
+
+priv enum TabAction { Select(str), Close(str) }
+
+priv struct ParkedTab {
+    history: MergeHistory = MergeHistory {}
+    doc: serum.Document
+    fields: Vec<ui.TextField>
+    page: u64
+    active_line: u64
+    status: str
+}
+
+priv const DOCUMENT_TAB_LIMIT: u64 = 64
+priv const DOCUMENT_TAB_LIMIT_MESSAGE: str = "Close a tab before opening another file (64 tabs maximum)."
+
+priv struct EditorTabs {
+    order: Vec<str> = []
+    parked: Map<str, ParkedTab> = Map.new<str, ParkedTab>()
+    quitting: bool = false
+    closing: str = ""
+    return_to: str = ""
+}
+
+priv fn tab_index(s: Editor, path: str) -> Option<u64> {
+    for i in 0..s.tabs.order.len() {
+        if s.tabs.order[i] == path { return .Some(i) }
+    }
+    .None
+}
+
+priv fn park_active_tab(mut s: Editor) {
+    if s.doc.path.is_empty() { return }
+    if !s.tabs.order.contains(s.doc.path) { s.tabs.order.push(s.doc.path.clone()) }
+    let path = s.doc.path.clone()
+    let doc = std.mem.replace(mut s.doc, serum.document("", ""))
+    let fields = std.mem.replace(mut s.fields, [])
+    let status = std.mem.replace(mut s.status, "")
+    let tab = ParkedTab { history: std.mem.replace(mut s.merge_history, MergeHistory {}), doc: move doc, fields: move fields, page: s.page, active_line: s.active_line, status: move status }
+    let _ = s.tabs.parked.insert(move path, move tab)
+}
+
+priv fn resume_tab(mut s: Editor, path: str) {
+    if path == s.doc.path { return }
+    let .Some(other) = s.tabs.parked.remove(path) else { return }
+    park_active_tab(mut s)
+    s.doc = move other.doc
+    s.fields = move other.fields
+    s.active_line = other.active_line
+    s.page = other.page
+    s.status = move other.status
+    s.merge_history = move other.history
+    s.source_epoch += 1
+    merge_rescan(mut s)
+}
+
+// Windows directories can opt into case-sensitive lookup. Confirm the actual file identity
+// before reusing a differently spelled open path, and keep the original key for saving.
+priv fn existing_file_tab(s: Editor, target: str) -> Option<u64> needs { std.sys.Fs } {
+    if tab_index(s, target) is .Some(i) { return .Some(i) }
+    if !(std.path.host_flavor() is .Windows) || !serum.project_allowed(s.root, target, false) { return .None }
+    let .Ok(info) = try std.sys.Fs.lstat(target) else { return .None }
+    let .Some(id) = info.file_id() else { return .None }
+    for i in 0..s.tabs.order.len() {
+        let path = s.tabs.order[i]
+        // A single-link file can also arrive through a Unicode or short-name alias.
+        // Distinct hard-link names remain separate save destinations.
+        if info.nlink != 1 && !std.text.eq_ignore_ascii_case(path, target) { continue }
+        if !serum.project_allowed(s.root, path, false) { continue }
+        if (try std.sys.Fs.lstat(path)) is .Ok(other) && other.file_id() == .Some(id) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn open_editor_path(mut s: Editor, path: str) needs { std.sys.Fs } {
+    if s.confirm { return }
+    let target = serum.project_path(path)
+    if serum.project_allowed(s.root, target, true) { browse(mut s, target); return }
+    if existing_file_tab(s, target) is .Some(i) {
+        let original = s.tabs.order[i].clone()
+        resume_tab(mut s, original)
+        return
+    }
+    if s.tabs.order.len() >= DOCUMENT_TAB_LIMIT { s.status = DOCUMENT_TAB_LIMIT_MESSAGE; return }
+    let .Some(text) = serum.project_read(s.root, target) else {
+        s.status = serum.read_issue(s.root, target)
+        return
+    }
+    s.status = serum.line_issue(text)
+    if !s.status.is_empty() { return }
+    park_active_tab(mut s)
+    s.doc = serum.document(target, text)
+    s.fields.clear()
+    for line in s.doc.lines { s.fields.push(ui.TextField { value: line.clone() }) }
+    s.active_line = 0
+    s.page = 0
+    s.status = ""
+    s.tabs.order.push(move target)
+    s.source_epoch += 1
+    merge_rescan(mut s)
+}
+
+priv fn tab_dirty(s: Editor, path: str) -> bool {
+    if path == s.doc.path { return s.doc.dirty }
+    if s.tabs.parked.get_view(path) is .Some(other) { return other.doc.dirty }
+    false
+}
+
+priv fn cancel_tab_close(mut s: Editor) {
+    let previous = s.tabs.return_to.clone()
+    s.tabs.return_to = ""
+    if !previous.is_empty() { resume_tab(mut s, previous) }
+    s.confirm = false
+    s.tabs.closing = ""
+    s.tabs.quitting = false
+}
+
+priv fn remove_editor_tab(mut s: Editor, path: str) {
+    let .Some(i) = tab_index(s, path) else { return }
+    let _ = (try s.tabs.order.remove(i)).ok()
+    if s.doc.path != path {
+        let _ = s.tabs.parked.remove(path)
+        return
+    }
+    s.doc = serum.document("", "")
+    s.merge_history = MergeHistory {}
+    s.source_epoch += 1
+    merge_rescan(mut s)
+    s.fields.clear()
+    s.active_line = 0
+    s.page = 0
+    s.status = ""
+    if !s.tabs.order.is_empty() {
+        let next = s.tabs.order[std.num.min(i, s.tabs.order.len()-1)].clone()
+        resume_tab(mut s, next)
+    }
+}
+
+priv fn request_editor_exit(mut s: Editor, mut cmds: ui.Cmds<Action>) {
+    if !s.doc.path.is_empty() && !s.tabs.order.contains(s.doc.path) { s.tabs.order.push(s.doc.path.clone()) }
+    let dirty = ""
+    if s.doc.dirty { dirty = s.doc.path.clone() }
+    else {
+        for path in s.tabs.order {
+            if tab_dirty(s, path) { dirty = path.clone(); break }
+        }
+    }
+    if dirty.is_empty() { cancel_tab_close(mut s); cmds.quit(); return }
+    if !s.confirm && dirty != s.doc.path { s.tabs.return_to = s.doc.path.clone() }
+    resume_tab(mut s, dirty)
+    s.confirm = true
+    s.tabs.quitting = true
+    s.tabs.closing = move dirty
+}
+
+priv fn discard_editor_tab(mut s: Editor, mut cmds: ui.Cmds<Action>) {
+    if !s.confirm || s.tabs.closing.is_empty() { return }
+    let path = s.tabs.closing.clone()
+    let exiting = s.tabs.quitting
+    s.tabs.return_to = ""
+    cancel_tab_close(mut s)
+    remove_editor_tab(mut s, path)
+    if exiting { request_editor_exit(mut s, mut cmds) }
+}
+
+priv fn editor_tab_action(mut s: Editor, move action: TabAction, mut cmds: ui.Cmds<Action>) {
+    if s.confirm { return }
+    match move action {
+        .Select(path) => resume_tab(mut s, path)
+        .Close(path) => {
+            if tab_index(s, path).is_none() { return }
+            if tab_dirty(s, path) {
+                if path != s.doc.path { s.tabs.return_to = s.doc.path.clone() }
+                resume_tab(mut s, path)
+                s.confirm = true
+                s.tabs.quitting = false
+                s.tabs.closing = move path
+            } else { remove_editor_tab(mut s, path) }
+        }
+    }
+}
+
+priv fn tab_close_message(s: Editor) -> str {
+    let path = std.path.relative(s.root, s.tabs.closing)
+    if s.tabs.quitting { "Discard changes to $path before quitting?" }
+    else { "Discard changes to $path and close this tab?" }
+}

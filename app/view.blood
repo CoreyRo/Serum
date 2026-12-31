@@ -1,0 +1,112 @@
+namespace serumapp
+
+priv fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+priv fn draw(id: Window, s: Editor, mut v: ui.View<Action>) {
+    if id != .Main { return }
+    let pa = s.themes.active
+    let base = v.style(ui.Style { bg: .Some(color(pa.bg)) })
+    let width = v.width()
+    let side = if s.show_explorer { explorer_width(width) + 1.0 } else { 0.0 }
+    let available = std.num.max(0.0, width-53.0-side)
+    v.stack("serum", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
+        v.col("desktop", ui.Box.fill()) { mut v =>
+            if !s.merge.open && !s.confirm && !s.commands.open && !s.file.open {
+                // Blood normalizes the native Windows and Linux Control key to cmd.
+                command_keys(mut v)
+                v.key(.Char { ch: 110 }, ui.Mods { cmd: true }, .File(.New))
+                v.key(.Char { ch: 107 }, ui.Mods { cmd: true }, .File(.Folder))
+                v.key(.Char { ch: 44 }, ui.Mods { cmd: true }, .Settings(.Toggle))
+                v.key(.Char { ch: 98 }, ui.Mods { cmd: true }, .ToggleExplorer)
+                v.key(.Char { ch: 96 }, ui.Mods { cmd: true }, .Terminal(.Toggle))
+                if !s.doc.path.is_empty() {
+                    v.key(.Char { ch: 119 }, ui.Mods { cmd: true }, .Tab(.Close(s.doc.path.clone())))
+                    v.key(.Char { ch: 115 }, ui.Mods { cmd: true }, .Save)
+                }
+            }
+            chrome_menu(s, mut v)
+            chrome_divider(pa, mut v, "menu-edge", false)
+            chrome_toolbar(s, mut v)
+            chrome_divider(pa, mut v, "toolbar-edge", false)
+            if s.file.open { file_view(pa, s, mut v) }
+            if s.run.open { run_view(pa, s, mut v) }
+            if s.theme_open { theme_picker(pa, s, mut v) }
+            v.row("panes", ui.Box { h: .Fill, w: .Fill }) { mut v =>
+                chrome_rail(s, mut v)
+                chrome_divider(pa, mut v, "rail-edge", true)
+                if s.show_explorer {
+                    if s.scm.open { scm_view(pa, s, mut v) } else { explorer_view(pa, s, mut v) }
+                    chrome_divider(pa, mut v, "explorer-edge", true)
+                }
+                v.col("source", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    if s.settings.open { settings_view(pa, s, mut v, available); return }
+                    editor_tab_strip(s, mut v, available)
+                    chrome_breadcrumb(s, mut v)
+                    if !s.doc.path.is_empty() { chrome_divider(pa, mut v, "breadcrumb-edge", false) }
+                    v.col(source_container(s), ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
+                        if s.merge.open { merge_view(pa, s, mut v) } else { source_view(pa, s, mut v) }
+                    }
+                    if s.terminal.open {
+                        chrome_divider(pa, mut v, "terminal-edge", false)
+                        terminal_view(pa, s, mut v)
+                    }
+                }
+            }
+            chrome_divider(pa, mut v, "status-edge", false)
+            chrome_status(s, mut v)
+        }
+        menu_overlay(s, mut v)
+        command_overlay(s, mut v)
+        if s.confirm { confirm_close(pa, s, mut v) }
+    }
+}
+
+priv fn confirm_close(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
+    let warning = v.style(ui.Style { bg: .Some(color(pa.surface)) })
+    let text = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, 20) })
+    let keep = v.style(ui.Style { bg: .Some(color(pa.accent)), color: .Some(color(pa.on_accent)),
+        font: ui.Font.sized(14.0, 20), pad: ui.Insets.xy(12.0, 5.0), radius: 5.0 })
+    let discard = v.style(ui.Style { bg: .Some(color(pa.control)), color: .Some(color(pa.warning)),
+        font: ui.Font.sized(14.0, 20), pad: ui.Insets.xy(12.0, 5.0), radius: 5.0 })
+    let shield = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+    v.col("confirmation", ui.Box { style: shield, w: .Fill, h: .Fill, pad: ui.Insets { top: 38.0 } }) { mut v =>
+        v.row("confirm", ui.Box { style: warning, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
+            v.text_box("warning", tab_close_message(s), .Fill, .Hug, text)
+            v.button_box("keep", "Keep editing", .Hug, .Fixed { pt: 32.0 }, keep, .Cancel)
+            if s.review_next {
+                v.button_box("review", "Review next file", .Hug, .Fixed { pt: 32.0 }, keep, .ReviewNext(s.tabs.closing.clone()))
+            } else {
+                v.button_box("discard-${s.tabs.closing}", "Discard changes", .Hug, .Fixed { pt: 32.0 }, discard, .Discard(s.tabs.closing.clone()))
+            }
+            v.key(.Escape, ui.Mods {}, .Cancel)
+        }
+    }
+}
+
+test "Serum desktop pane dividers preserve the available editor area and stay out of hit targets" {
+    let s = Editor { root: "/src", folder: "/src", doc: serum.document("/src/demo.blood", "type"),
+        fields: [ui.TextField { value: "type" }] }
+    s.tabs.order.push(s.doc.path.clone())
+    let base = ui.key("serum").child("desktop")
+    let panes = base.child("panes")
+    let editor = panes.child("source")
+    for expanded in [true, false] {
+        s.show_explorer = expanded
+        s.terminal.open = expanded
+        let scene = ui.Scene.open<Action>(1024, 1080.0, 700.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => draw(.Main, s, mut v) })
+        let .Some(rail) = scene.rect_of(panes.child("rail-edge")) else { assert false; return }
+        let .Some(source) = scene.rect_of(editor) else { assert false; return }
+        assert rail.w == 1.0 && rail.x == 52.0
+        assert source.x == 53.0 + (if expanded { explorer_width(1080.0) + 1.0 } else { 0.0 })
+        assert source.x + source.w == 1080.0
+        assert scene.rect_of(panes.child("explorer-edge")).is_some() == expanded
+        assert scene.rect_of(editor.child("terminal-edge")).is_some() == expanded
+        for edge in [base.child("menu-edge"), base.child("toolbar-edge"), editor.child("breadcrumb-edge"), base.child("status-edge")] {
+            let .Some(rule) = scene.rect_of(edge) else { assert false; return }
+            assert rule.h == 1.0 && rule.w > 0.0
+            assert scene.control(edge).is_none()
+        }
+    }
+}

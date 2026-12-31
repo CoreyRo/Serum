@@ -1,0 +1,28 @@
+{
+  "$schema": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.2.0.schema.json",
+  "specVersion": "1.2.0",
+  "name": "Serum IDE",
+  "version": "0.1.0",
+  "kind": "editor",
+  "summary": "Serum is a native code editor written in Blood for editing local files on Windows and Linux.",
+  "url": "https://github.com/CoreyRo/Serum",
+  "license": "AGPL-3.0-only",
+  "icon": "https://raw.githubusercontent.com/CoreyRo/Serum/main/assets/Serum-icon.svg",
+  "screenshots": [
+    {
+      "url": "https://raw.githubusercontent.com/CoreyRo/Serum/main/docs/screenshots/serum-editor.png",
+      "alt": "Serum on Windows with a project browser beside an open Blood source file."
+    }
+  ],
+  "blood": {
+    "testedVersions": ["0.0.28"]
+  },
+  "platforms": ["windows", "linux"],
+  "topics": ["editor", "desktop"],
+  "usage": {
+    "summary": "After installing Serum, pass a file path to edit it or a folder path to browse the project.",
+    "commands": [
+      { "label": "Open the current folder", "command": "serum ." }
+    ]
+  }
+}

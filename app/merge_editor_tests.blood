@@ -1,0 +1,78 @@
+namespace serumapp
+
+test "standalone merge scratch is isolated, generation guarded and accepted as one undoable edit" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("/m")?
+        let path = "/m/conflict"
+        let disk = "head\r\n<<<<<<< topic\r\nour α\n=======\r\ntheir β\r\n>>>>>>> next\r\ntail"
+        std.sys.Fs.write_atomic(path, disk)?
+        let s = Editor { root: "/m", folder: "/m", doc: serum.document("", "") }
+        open_editor_path(mut s, path)
+        let cmds = ui.Cmds.new<Action>()
+        let _ = change_span(mut s, 0, 0, 0, 0, "draft ")
+        let draft = serum.document_text(s.doc)
+        let version = s.merge.generation
+        let old_scope = source_scope(s)
+        update(mut s, .Merge(.Open(version, 0, false)), mut cmds)
+        let g = s.merge.generation
+        update(mut s, .Merge(.Finish(g)), mut cmds)
+        assert s.merge.open && !merge_can_finish(s)
+        update(mut s, .Merge(.AcceptAll(g, "both")), mut cmds)
+        assert merge_can_finish(s)
+        update(mut s, .Merge(.Close(g)), mut cmds)
+        update(mut s, .Split(0, old_scope), mut cmds)
+        update(mut s, .Save, mut cmds)
+        assert s.merge.open && std.sys.Fs.read_text(path)? == disk
+        let _ = change_span(mut s, 0, 0, 0, 0, "manual ")
+        let resolved = serum.document_text(s.doc)
+        update(mut s, .Merge(.Undo(s.merge.generation)), mut cmds)
+        update(mut s, .Merge(.Redo(s.merge.generation)), mut cmds)
+        assert serum.document_text(s.doc) == resolved
+        update(mut s, .Merge(.Finish(s.merge.generation)), mut cmds)
+        assert !s.merge.open && s.doc.dirty && s.doc.original == disk && std.sys.Fs.read_text(path)? == disk
+        assert resolved == "manual draft head\r\nour α\ntheir β\r\ntail"
+        update(mut s, .Menu(.Execute("Undo")), mut cmds)
+        let _ = merge_replay(mut s, false)
+        assert serum.document_text(s.doc) == draft
+        merge_open(mut s, 0, true)
+        merge_take(mut s, 0, "current", true)
+        merge_close(mut s)
+        assert serum.document_text(s.doc) == draft
+        assert merge_replay(mut s, true) && serum.document_text(s.doc) == resolved
+        std.sys.Fs.write_atomic(path, "new external data")?
+        update(mut s, .Save, mut cmds)
+        assert s.doc.dirty && std.sys.Fs.read_text(path)? == "new external data"
+    }
+}
+
+test "standalone merge inline resolves only selected hunk and rejects stale actions" {
+    let text = "<<<<<<< x\nA\n=======\nB\n>>>>>>> y\n"
+    let s = Editor { root: "", folder: "", doc: serum.document("file", "$text$text") }
+    merge_rescan(mut s)
+    let g = s.merge.generation
+    merge_update(mut s, .Inline(g, text.len(), "incoming"))
+    merge_update(mut s, .Inline(g, 0, "both"))
+    assert s.merge.plan.hunks.len() == 1 && serum.document_text(s.doc) == "${text}B\n"
+    assert merge_replay(mut s, false) && serum.document_text(s.doc) == "$text$text"
+}
+
+test "standalone merge inline controls and keyboard undo reach the visible editor" {
+    let text = "<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> branch"
+    let s = source_fixture("/project/file", text)
+    merge_rescan(mut s)
+    let scene = ui.Scene.open<Action>(2048, 1100.0, 720.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+    let bar = source_scope(s).child("page-0").child("conflict-0")
+    for key in ["current", "incoming", "both"] { assert scene.control(bar.child("choices").child(key)).is_some() }
+    for key in ["compare", "resolve"] { assert scene.control(bar.child("review").child(key)).is_some() }
+    merge_update(mut s, .Inline(s.merge.generation, 0, "incoming"))
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, source_test_draw, source_test_update)
+    assert serum.document_text(s.doc) == text
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true, shift: true } }, source_test_draw, source_test_update)
+    assert serum.document_text(s.doc) == "y\n"
+}

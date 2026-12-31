@@ -1,0 +1,106 @@
+namespace serumapp
+
+priv enum RunAction { Review, Pick(str), Cancel, Execute(u64, str) }
+priv struct RunState {
+    open: bool = false, available: bool = false, generation: u64 = 0, folder: str = "", compiler: str = "", verb: str = "run", notice: str = ""
+}
+
+priv fn run_allowed_verb(verb: str) -> bool {
+    verb == "run" || verb == "check" || verb == "build" || verb == "test"
+}
+
+priv fn run_manifest(folder: str) -> bool needs { std.sys.Fs } {
+    for name in ["package.blood", "workspace.blood"] {
+        if serum.project_allowed(folder, serum.project_path(std.path.join(folder, name)), false) { return true }
+    }
+    false
+}
+
+priv fn run_compiler_allowed(folder: str, compiler: str) -> bool needs { std.sys.Fs } {
+    let path = serum.project_path(compiler)
+    let flavor = std.path.host_flavor()
+    if !std.path.OsPath.from_str(path).is_absolute() || std.path.is_under_in(flavor, path, folder) { return false }
+    let name = std.path.file_name(path) ?? ""
+    if flavor is .Windows {
+        if std.text.ascii_lower_str(name) != "blood.exe" { return false }
+    } else if name != "blood" { return false }
+    let root = if flavor is .Windows && path.len() >= 3 { path[0..3].clone() } else { "/" }
+    serum.project_allowed(root, path, false)
+}
+
+priv fn run_compiler_path(folder: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let candidate = std.sys.Env.var_non_empty("BLOOD_BIN") ?? (std.sys.which("blood", .BinaryOnly) ?? "")
+    if !std.path.OsPath.from_str(candidate).is_absolute() { return "" }
+    let flavor = std.path.host_flavor()
+    let path = serum.project_path(std.path.normalize_in(flavor, candidate))
+    if std.path.is_under_in(flavor, path, folder) { return "" }
+    // Linux installations commonly expose the installed compiler through a PATH symlink.
+    // Pin its resolved target in the review so retargeting the launcher cannot change the run.
+    if flavor is .Posix && (std.path.file_name(path) ?? "") != "blood" { return "" }
+    let resolved = if flavor is .Posix { serum.project_path(std.sys.Fs.resolve(candidate) ?? "") } else { path }
+    if run_compiler_allowed(folder, resolved) { resolved } else { "" }
+}
+
+priv fn run_review(mut s: Editor) needs { std.sys.Fs, std.sys.Env } {
+    let compiler = run_compiler_path(s.root)
+    s.run = RunState { open: true, generation: s.run.generation + 1, folder: s.root.clone(), compiler }
+    if !run_manifest(s.root) { s.run.notice = "Open a folder containing package.blood or workspace.blood." }
+    else if !run_compiler_allowed(s.root, s.run.compiler) { s.run.notice = "Set BLOOD_BIN to the installed Blood compiler outside this project." }
+    else { s.run.available = true }
+}
+
+priv fn run_update(mut s: Editor, move change: RunAction, requests: std.sync.Channel<TerminalRequest>) needs { std.sys.Fs, std.sys.Env } {
+    if s.confirm { return }
+    if change is .Review { run_review(mut s); return }
+    if !s.run.open { return }
+    match move change {
+        .Cancel => s.run.open = false
+        .Pick(verb) => { if run_allowed_verb(verb) { s.run.verb = verb.clone() } }
+        .Execute(generation, verb) => {
+            if s.run.generation != generation || s.run.verb != verb || !run_allowed_verb(verb) { return }
+            if s.run.folder != s.root || !run_manifest(s.root) || !run_compiler_allowed(s.root, s.run.compiler) {
+                s.run.available = false
+                s.run.notice = "The project or compiler changed. Reopen Run to review it again."
+                return
+            }
+            if !s.run.available { return }
+            if s.terminal.active { s.run.notice = "Stop the active terminal session before starting this command."; return }
+            let id = s.terminal.id + 1
+            let request = TerminalRequest { id, op: .Run(s.root.clone(), s.run.compiler.clone(), verb.clone()) }
+            if requests.try_send(move request).is_err() { s.run.notice = "Terminal queue is busy. Try again."; return }
+            s.terminal = TerminalState { open: true, active: true, command: true, id, folder: s.root.clone(),
+                input: s.terminal.input.clone(), status: "Starting blood $verb…" }
+            s.run.open = false
+        }
+        .Review => ()
+    }
+}
+
+priv fn run_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
+    if !s.run.open { return }
+    let style = v.style(ui.Style { bg: .Some(color(pa.surface)), radius: 7.0 })
+    let title = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(16.0, 16) })
+    let text = v.style(ui.Style { color: .Some(color(pa.text)), font: ui.Font.sized(13.0, 18) })
+    let btn = v.style(ui.Style { bg: .Some(color(pa.control)), color: .Some(color(pa.text)), radius: 5.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let selected = v.style(ui.Style { bg: .Some(color(pa.selected)), color: .Some(color(pa.accent)), radius: 5.0, pad: ui.Insets.xy(8.0, 5.0) })
+    v.col("run-review", ui.Box { style, w: .Fill, gap: 5.0, pad: ui.Insets.all(9.0) }) { mut v =>
+        v.text_box("title", "Review Blood command", .Fill, .Hug, title)
+        v.text_box("folder", "Working folder · ${s.run.folder}", .Fill, .Hug, text)
+        v.row("commands", ui.Box { gap: 4.0 }) { mut v =>
+            for verb in ["run", "check", "build", "test"] {
+                v.button_box(verb, verb, .Hug, .Hug, if s.run.verb == verb { selected } else { btn }, .Run(.Pick(verb.clone())))
+                v.describe_radio(s.run.verb == verb)
+            }
+        }
+        v.text_box("command", "\"${s.run.compiler}\" ${s.run.verb}", .Fill, .Hug, text)
+        if s.run.verb == "run" || s.run.verb == "test" { v.text_box("executes", "This command executes project code.", .Fill, .Hug, text) }
+        if s.terminal.active { v.text_box("busy", "Stop the current terminal session before running this command.", .Fill, .Hug, text) }
+        if !s.run.notice.is_empty() { v.text_box("notice", s.run.notice, .Fill, .Hug, text) }
+        v.row("actions", ui.Box { gap: 5.0 }) { mut v =>
+            let ready = s.run.available && s.run.folder == s.root && !s.terminal.active
+            v.button_box("confirm", "Run in terminal", .Hug, .Hug, if ready { selected } else { btn }, .Run(.Execute(s.run.generation, s.run.verb.clone())))
+            if !ready { v.describe(ui.DISABLED, "") }
+            v.button_box("cancel", "Cancel", .Hug, .Hug, btn, .Run(.Cancel))
+        }
+    }
+}

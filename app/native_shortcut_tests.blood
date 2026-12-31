@@ -1,0 +1,28 @@
+namespace serumapp
+
+test "Serum native shortcuts use the primary modifier for explorer preferences palette and save" {
+    let s = source_fixture("/project/demo.blood", "pub fn demo() {}")
+    let scene = ui.Scene.open<Action>(2048, 1120.0, 760.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+    let primary = ui.Mods { cmd: true }
+    let before = s.show_explorer
+    scene.input_with(mut s, .Key { key: .Char { ch: 98 }, mods: ui.Mods { ctrl: true } }, source_test_draw, source_test_update)
+    assert s.show_explorer == before
+    scene.input_with(mut s, .Key { key: .Char { ch: 98 }, mods: primary }, source_test_draw, source_test_update)
+    assert s.show_explorer != before
+    scene.input_with(mut s, .Key { key: .Char { ch: 44 }, mods: primary }, source_test_draw, source_test_update)
+    assert s.settings.open
+    scene.input_with(mut s, .Key { key: .Char { ch: 44 }, mods: primary }, source_test_draw, source_test_update)
+    assert !s.settings.open
+    // No file exists in the disposable filesystem. The save guard must run.
+    s.doc.dirty = true
+    scene.input_with(mut s, .Key { key: .Char { ch: 115 }, mods: primary }, source_test_draw, source_test_update)
+    assert s.doc.dirty && s.status.contains("verify")
+    scene.input_with(mut s, .Key { key: .Char { ch: 112 }, mods: ui.Mods { cmd: true, shift: true } }, source_test_draw, source_test_update)
+    assert s.commands.open && !s.commands.files
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+    scene.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, source_test_draw, source_test_update)
+    assert !s.commands.open
+}

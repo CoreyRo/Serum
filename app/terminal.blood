@@ -1,0 +1,121 @@
+namespace serumapp
+
+priv enum TerminalAction { Toggle, Start(str), Input(u64, str), Send(u64), Interrupt(u64), Stop(u64), Clear(u64), Page(bool) }
+priv enum TerminalOp { Start(str), Run(str, str, str), Line(str), Interrupt, Stop, Clear }
+priv struct TerminalRequest { id: u64, op: TerminalOp }
+priv struct TerminalNotice { id: u64, screen: str = "", status: str = "", closed: bool = false }
+priv struct TerminalState {
+    open: bool = false, active: bool = false, command: bool = false, id: u64 = 0, folder: str = "", input: str = "",
+    screen: str = "", status: str = "", offset: u64 = 0
+}
+
+priv fn terminal_update(mut s: Editor, move action: TerminalAction, requests: std.sync.Channel<TerminalRequest>) needs { std.sys.Fs } {
+    if s.confirm { return }
+    if action is .Toggle {
+        s.terminal.open = !s.terminal.open
+        return
+    }
+    if !s.terminal.open { return }
+    let term = s.terminal
+    if action is .Start(folder) {
+        if term.active || folder != s.root || !serum.project_allowed(s.root, folder, true) { return }
+        let id = term.id + 1
+        if requests.try_send(TerminalRequest { id, op: .Start(folder.clone()) }).is_ok() {
+            s.terminal = TerminalState { open: true, active: true, id, folder: folder.clone(), status: "Starting shell…" }
+        } else { s.terminal.status = "Terminal queue full. Try again." }
+        return
+    }
+    if action is .Page(older) {
+        let count = term.screen.lines().len()
+        let max_offset = count - std.num.min(count, 6)
+        s.terminal.offset = if older { std.num.min(max_offset, term.offset + 6) } else { term.offset - std.num.min(term.offset, 6) }
+        return
+    }
+    if !term.active { return }
+    let op: TerminalOp = match move action {
+        .Input(id, text) => {
+            if id == term.id && !term.command { s.terminal.input = move text }
+            return
+        }
+        .Send(id) => {
+            if id != term.id || term.command || s.root != term.folder { return }
+            if term.input.len() > 8192 || term.input.contains("\r") || term.input.contains("\n") || term.input.contains("\x00") {
+                s.terminal.status = "Enter one command of up to 8192 bytes."
+                return
+            }
+            .Line(term.input.clone())
+        }
+        .Stop(id) => { if id != term.id { return }; .Stop }
+        .Clear(id) => { if id != term.id { return }; .Clear }
+        .Interrupt(id) => { if id != term.id { return }; .Interrupt }
+        _ => return
+    }
+    let sent_line = op is .Line(_)
+    if requests.try_send(TerminalRequest { id: term.id, op: move op }).is_err() { s.terminal.status = "Terminal queue full. Try again."; return }
+    if sent_line { s.terminal.input = "" }
+    s.terminal.offset = 0
+    s.terminal.status = ""
+}
+
+priv fn terminal_tick(mut s: Editor, replies: std.sync.Channel<TerminalNotice>) -> bool {
+    let changed = false
+    loop {
+        let .Ok(update) = replies.try_recv() else { break }
+        if !s.terminal.active || s.terminal.id != update.id { continue }
+        s.terminal.screen = update.screen.clone()
+        s.terminal.status = update.status.clone()
+        if update.closed { s.terminal.active = false }
+        changed = true
+    }
+    changed
+}
+
+priv fn terminal_screen_page(screen: str, offset: u64) -> str {
+    let lines = screen.lines()
+    let end = lines.len() - std.num.min(offset, lines.len())
+    std.text.join(lines.slice(end - std.num.min(end, 6), end), "\n")
+}
+
+priv fn terminal_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
+    let term = s.terminal
+    if !term.open { return }
+    let panel = v.style(ui.Style { bg: .Some(color(pa.rail)) })
+    let text = v.style(ui.Style { color: .Some(color(pa.text)), font: ui.Font.sized(13.0, 18) })
+    let muted = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(12.0, 18) })
+    let control = v.style(ui.Style { bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)), color: .Some(color(pa.text)),
+        font: ui.Font.sized(13.0, 18), radius: 4.0, pad: ui.Insets.xy(6.0, 3.0) })
+    let divider = v.style(ui.Style { bg: .Some(color(pa.line)) })
+    let height = ui.Sizing.Fixed { pt: 27.0 }
+    let id = term.id
+    v.col("terminal-panel", ui.Box { w: .Fill, h: if term.active || !term.screen.is_empty() { .Fixed { pt: 174.0 } } else { .Hug },
+        gap: 4.0, style: panel, pad: ui.Insets.xy(8.0, 5.0) }) { mut v =>
+        v.row("toolbar", ui.Box { w: .Fill, h: height, align: .Center, gap: 5.0 }) { mut v =>
+            v.text_box("title", "Terminal", .Hug, .Hug, text)
+            v.text_box("folder", if term.active { term.folder.clone() } else { s.root.clone() }, .Fill, .Hug, muted)
+            if term.screen.lines().len() > term.offset + 6 { v.button_box("older", "Earlier", .Hug, height, control, .Terminal(.Page(true))) }
+            if term.offset > 0 { v.button_box("newer", "Later", .Hug, height, control, .Terminal(.Page(false))) }
+            if term.active {
+                v.button_box("interrupt", "Interrupt", .Hug, height, control, .Terminal(.Interrupt(id)))
+                v.button_box("clear", "Clear", .Hug, height, control, .Terminal(.Clear(id)))
+                v.button_box("stop", if term.command { "Stop" } else { "Stop shell" }, .Hug, height, control, .Terminal(.Stop(id)))
+            } else { v.button_box("start", "Start shell", .Hug, height, control, .Terminal(.Start(s.root.clone()))) }
+            v.button_box("hide", "Hide", .Hug, height, control, .Terminal(.Toggle))
+        }
+        if term.active || !term.screen.is_empty() { v.rect("toolbar-divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: divider }) }
+        if !term.status.is_empty() { v.text_box("status", term.status, .Fill, .Hug, muted) }
+        if term.active || !term.screen.is_empty() {
+            v.scroll("output", ui.Box { w: .Fill, h: .Fill }) { mut v => v.text_box("screen", terminal_screen_page(term.screen, term.offset), .Fill, .Hug, text) }
+        }
+        if term.active && !term.command {
+            v.rect("input-divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: divider })
+            v.row("command", ui.Box { w: .Fill, h: height, align: .Center, gap: 5.0 }) { mut v =>
+                v.field("input", "Enter a command", term.input, ui.FieldSpec { style: control, w: .Fill, h: height },
+                    { move input => Action.Terminal(.Input(id, move input)) })
+                v.describe_label("Terminal command")
+                v.on_key(.Enter, ui.Mods {}, .Terminal(.Send(id)))
+                v.on_key(.Char { ch: 99 }, ui.Mods { cmd: true }, .Terminal(.Interrupt(id)))
+                v.button_box("run", "Run", .Hug, height, control, .Terminal(.Send(id)))
+            }
+        }
+    }
+}

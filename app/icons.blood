@@ -1,0 +1,112 @@
+namespace serumapp
+
+// Outline icons use a 24-point grid and one stroke weight at every DPI.
+priv fn icon_strokes(mut ctx: ui.canvas.Ctx, points: [(u8, u8)], unit: f32, stroke: ui.canvas.StrokeStyle) {
+    for i in 1..points.len() {
+        let (x, y) = points[i - 1]
+        let (nx, ny) = points[i]
+        ctx.line(ui.canvas.Pt.new(x.to_f32() * unit, y.to_f32() * unit),
+            ui.canvas.Pt.new(nx.to_f32() * unit, ny.to_f32() * unit), stroke)
+    }
+}
+
+priv fn paint_serum_icon(mut ctx: ui.canvas.Ctx, icon: str, size: f32, rgb: u32) {
+    let u = size / 24.0
+    let stroke = ui.canvas.StrokeStyle { width: 1.6 * u, ink: color(rgb) }
+    match icon {
+        "folder" => {
+            icon_strokes(mut ctx, [(2, 7), (10, 7), (12, 9), (22, 9), (22, 20), (2, 20), (2, 7)], u, stroke)
+        }
+        "open" => {
+            icon_strokes(mut ctx, [(2, 19), (2, 7), (10, 7), (12, 9), (20, 9), (20, 12)], u, stroke)
+            icon_strokes(mut ctx, [(2, 20), (6, 12), (23, 12), (19, 20), (2, 20)], u, stroke)
+        }
+        "drop" => {
+            icon_strokes(mut ctx, [(12, 2), (14, 6), (18, 11), (19, 15), (18, 19), (15, 21), (12, 22), (9, 21), (6, 19), (5, 16), (5, 13), (8, 8), (12, 2)], u, stroke)
+            icon_strokes(mut ctx, [(8, 15), (9, 17), (11, 18)], u, stroke)
+        }
+        "doc" => {
+            icon_strokes(mut ctx, [(5, 2), (15, 2), (20, 7), (20, 22), (5, 22), (5, 2)], u, stroke)
+            icon_strokes(mut ctx, [(15, 2), (15, 7), (20, 7)], u, stroke)
+            icon_strokes(mut ctx, [(8, 12), (16, 12)], u, stroke)
+            icon_strokes(mut ctx, [(8, 16), (14, 16)], u, stroke)
+        }
+        "box" => {
+            icon_strokes(mut ctx, [(12, 2), (21, 7), (21, 17), (12, 22), (3, 17), (3, 7), (12, 2)], u, stroke)
+            icon_strokes(mut ctx, [(3, 7), (12, 12), (21, 7)], u, stroke)
+            icon_strokes(mut ctx, [(12, 12), (12, 22)], u, stroke)
+        }
+        "down" => {
+            icon_strokes(mut ctx, [(5, 9), (12, 16), (19, 9)], u, stroke)
+        }
+        "right" => {
+            icon_strokes(mut ctx, [(8, 5), (15, 12), (8, 19)], u, stroke)
+        }
+        "fn" => {
+            icon_strokes(mut ctx, [(18, 4), (16, 3), (13, 4), (12, 7), (10, 17), (8, 20), (5, 20)], u, stroke)
+            icon_strokes(mut ctx, [(7, 10), (16, 10)], u, stroke)
+        }
+        "plus" => {
+            icon_strokes(mut ctx, [(12, 4), (12, 20)], u, stroke)
+            icon_strokes(mut ctx, [(4, 12), (20, 12)], u, stroke)
+        }
+        "list" => {
+            icon_strokes(mut ctx, [(3, 6), (4, 6)], u, stroke)
+            icon_strokes(mut ctx, [(8, 6), (21, 6)], u, stroke)
+            icon_strokes(mut ctx, [(3, 12), (4, 12)], u, stroke)
+            icon_strokes(mut ctx, [(8, 12), (21, 12)], u, stroke)
+            icon_strokes(mut ctx, [(3, 18), (4, 18)], u, stroke)
+            icon_strokes(mut ctx, [(8, 18), (21, 18)], u, stroke)
+        }
+        "more" => {
+            icon_strokes(mut ctx, [(3, 12), (4, 12)], u, stroke)
+            icon_strokes(mut ctx, [(11, 12), (12, 12)], u, stroke)
+            icon_strokes(mut ctx, [(19, 12), (20, 12)], u, stroke)
+        }
+        "files" => {
+            icon_strokes(mut ctx, [(7, 3), (16, 3), (21, 8), (21, 21), (7, 21), (7, 3)], u, stroke)
+            icon_strokes(mut ctx, [(16, 3), (16, 8), (21, 8)], u, stroke)
+            icon_strokes(mut ctx, [(3, 7), (3, 21)], u, stroke)
+        }
+        "search" => {
+            icon_strokes(mut ctx, [(16, 16), (22, 22)], u, stroke)
+            icon_strokes(mut ctx, [(17, 10), (16, 6), (13, 3), (9, 3), (5, 4), (3, 8), (3, 12), (5, 15), (9, 17), (13, 17), (16, 14), (17, 10)], u, stroke)
+        }
+        "terminal" => {
+            icon_strokes(mut ctx, [(2, 4), (22, 4), (22, 20), (2, 20), (2, 4)], u, stroke)
+            icon_strokes(mut ctx, [(6, 8), (10, 12), (6, 16)], u, stroke)
+            icon_strokes(mut ctx, [(13, 16), (18, 16)], u, stroke)
+        }
+        "run" => {
+            icon_strokes(mut ctx, [(6, 3), (21, 12), (6, 21), (6, 3)], u, stroke)
+        }
+        "gear" => {
+            icon_strokes(mut ctx, [(9, 3), (14, 3), (16, 6), (19, 6), (21, 10), (19, 13), (20, 17), (16, 20), (12, 19), (9, 21), (5, 18), (5, 15), (2, 12), (4, 8), (7, 7), (9, 3)], u, stroke)
+            icon_strokes(mut ctx, [(12, 9), (15, 10), (15, 14), (12, 16), (9, 14), (9, 11), (12, 9)], u, stroke)
+        }
+        "branch" => {
+            icon_strokes(mut ctx, [(7, 7), (7, 17)], u, stroke)
+            icon_strokes(mut ctx, [(7, 13), (12, 13), (16, 11), (17, 7)], u, stroke)
+            let joints: [(f32, f32); 3] = [(7.0, 4.5), (7.0, 19.5), (17.0, 4.5)]
+            for center in joints {
+                let (x, y) = center
+                ctx.arc(ui.canvas.Pt.new(x * u, y * u), 2.4 * u, 0.0, 6.2832, stroke)
+            }
+        }
+        "brand" => {
+            icon_strokes(mut ctx, [(3, 9), (4, 7), (6, 5), (9, 3), (12, 3), (15, 3), (18, 5), (20, 7), (21, 9)], u, stroke)
+            icon_strokes(mut ctx, [(3, 15), (4, 17), (6, 19), (9, 21), (12, 21), (15, 21), (18, 19), (20, 17), (21, 15)], u, stroke)
+            icon_strokes(mut ctx, [(2, 12), (5, 12)], u, stroke)
+            icon_strokes(mut ctx, [(19, 12), (22, 12)], u, stroke)
+            icon_strokes(mut ctx, [(10, 9), (10, 10), (8, 12), (8, 17), (9, 18), (15, 18), (16, 17), (16, 12), (14, 10), (14, 9)], u, stroke)
+            icon_strokes(mut ctx, [(9, 6), (15, 6)], u, stroke)
+            icon_strokes(mut ctx, [(10, 15), (14, 15)], u, stroke)
+        }
+        _ => ()
+    }
+}
+
+priv fn serum_icon(mut v: ui.View<Action>, key: str, icon: str, size: f32, rgb: u32) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut ctx, _ => paint_serum_icon(mut ctx, icon, size, rgb) }
+}
+

@@ -1,0 +1,115 @@
+namespace serumapp
+
+test "Serum settings save the working editor choices and leave transient UI and drafts private" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("LOCALAPPDATA", "C:/fixture")
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/fixture")
+        let s = Editor { root: "", folder: "", doc: serum.document("draft.blood", "keep this text") }
+        settings_update(mut s, .Toggle)
+        assert s.settings.open && s.settings.prefs.font_size == 15
+        settings_update(mut s, .Search("query-private"))
+        settings_update(mut s, .Size(true))
+        settings_update(mut s, .Height(true))
+        settings_update(mut s, .Font(19))
+        settings_update(mut s, .Numbers)
+        let restored = serum_settings()
+        assert !restored.open && restored.query.is_empty() && restored.issue.is_empty()
+        assert restored.prefs.font == 19 && restored.prefs.font_size == 16 && restored.prefs.line_height == 25
+        assert !restored.prefs.line_numbers && serum.document_text(s.doc) == "keep this text"
+        let raw = std.sys.Fs.read_text(std.path.join(serum_theme_folder(false), "editor.json"))?
+        assert !raw.contains("query-private") && !raw.contains("draft.blood") && !raw.contains("keep this text")
+        settings_update(mut s, .Reset)
+        assert serum_settings().prefs.line_numbers && serum_settings().prefs.font_size == 15
+        settings_update(mut s, .Toggle)
+        settings_update(mut s, .Numbers)
+        assert !s.settings.open && serum_settings().prefs.line_numbers
+    }
+}
+
+test "Serum settings search crosses categories and returns to the selected category when cleared" {
+    let panel = Settings { page: "Keyboard", query: " LINE    NumBers " }
+    assert settings_match(panel, "Text Editor", "gutter line numbers")
+    assert !settings_match(panel, "Text Editor", "font family")
+    panel.query = "THEME"
+    assert settings_match(panel, "Themes", "follow Sinus")
+    panel.query = ""
+    assert settings_match(panel, "Keyboard", "shortcuts")
+    assert !settings_match(panel, "Themes", "follow Sinus")
+}
+
+test "Serum settings reject unsafe input and report a failed save without losing the in-memory selection" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let s = Editor { root: "", folder: "", doc: serum.document("", "") }
+        settings_update(mut s, .Toggle)
+        settings_update(mut s, .Numbers)
+        assert !s.settings.issue.is_empty() && s.settings.prefs.line_numbers
+        assert !settings_valid(EditorPrefs { font: 17 }) && !settings_valid(EditorPrefs { font: 21 })
+        assert !settings_valid(EditorPrefs { font_size: 28, line_height: 31 })
+        assert settings_valid(EditorPrefs { font_size: 28, line_height: 32 })
+        std.sys.Env.Test.set("LOCALAPPDATA", "C:/fixture")
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/fixture")
+        let folder = serum_theme_folder(false)
+        std.sys.Fs.make_dir_all(folder)?
+        let path = std.path.join(folder, "editor.json")
+        std.sys.Fs.write_atomic(path, "{\"font_size\":112,\"line_height\":1}")?
+        assert serum_settings().prefs.font_size == 15
+        settings_update(mut s, .Font(20))
+        assert s.settings.issue.is_empty() && serum_settings().prefs.font == 20
+        s.confirm = true
+        settings_update(mut s, .Reset)
+        assert serum_settings().prefs.font == 20
+    }
+}
+
+test "Serum settings search, theme access and live preview remain reachable across window sizes" {
+    let s = Editor { root: "", folder: "", doc: serum.document("", ""), settings: Settings { open: true } }
+    for width in [326.0f32, 550.0, 840.0, 850.0, 1400.0] {
+        let scene = ui.Scene.open<Action>(512, width, 780.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => settings_view(s.themes.active, s, mut v) })
+        let key = ui.key("settings").child("content")
+        assert scene.control(key.child("search").child("query")).is_some()
+        assert scene.control(key.child("search").child("return")).is_some()
+        let container = ui.key("settings")
+        let .Some(header) = scene.rect_of(key.child("header-edge")) else { assert false; return }
+        assert header.h == 1.0 && header.w > 0.0
+        if width >= 650.0 {
+            let .Some(edge) = scene.rect_of(container.child("navigation-edge")) else { assert false; return }
+            let .Some(nav) = scene.rect_of(container.child("navigation")) else { assert false; return }
+            assert edge.w == 1.0 && edge.h == nav.h && edge.x == nav.x + nav.w
+        } else { assert scene.rect_of(container.child("navigation-edge")).is_none() }
+        let options = key.child("options-Text Editor-")
+        let controls = options.child("editor").child("controls")
+        assert scene.control(controls.child("font-size").child("more")).is_some()
+        assert scene.control(controls.child("line-height").child("less")).is_some()
+        assert scene.control(controls.child("gutter").child("numbers")).is_some()
+        let category = if width >= 650.0 { container.child("navigation") } else { key.child("tabs-0") }
+        for id in [category.child("Text Editor"), key.child("search").child("return"), controls.child("face-18"), controls.child("gutter").child("numbers")] {
+            let .Some(rect) = scene.rect_of(id) else { assert false; return }
+            let .Some(ink) = scene.rect_of(id.child("label")) else { assert false; return }
+            assert ink.h > 0.0 && ink.h <= rect.h
+            assert std.f32.abs((ink.y + ink.h/2.0) - (rect.y + rect.h/2.0)) < 0.51
+            assert std.f32.abs((ink.x + ink.w/2.0) - (rect.x + rect.w/2.0)) < 0.51
+        }
+        let preview = if width >= 850.0 { options.child("editor").child("preview") } else { options.child("preview") }
+        let .Some(split) = scene.rect_of(if width >= 850.0 { options.child("editor").child("preview-edge") } else { options.child("preview-edge") }) else { assert false; return }
+        if width >= 850.0 { assert split.w == 1.0 && split.h > 0.0 } else { assert split.h == 1.0 && split.w > 0.0 }
+        let .Some(frame) = scene.rect_of(preview) else { assert false; return }
+        assert frame.w > 0.0 && frame.x >= 0.0 && frame.x + frame.w <= width + 0.1
+        for edge in [controls.child("behavior-edge"), preview.child("header-edge"), preview.child("metrics-edge")] {
+            let .Some(rule) = scene.rect_of(edge) else { assert false; return }
+            assert rule.w > 0.0 && rule.h == 1.0
+        }
+        let .Some(minus) = scene.rect_of(controls.child("font-size").child("less")) else { assert false; return }
+        let .Some(plus) = scene.rect_of(controls.child("font-size").child("more")) else { assert false; return }
+        let .Some(reading) = scene.rect_of(controls.child("font-size").child("value")) else { assert false; return }
+        assert minus.y == plus.y && minus.w == plus.w && minus.h == plus.h
+        assert (reading.x + reading.w * 0.5) == (minus.x + plus.x + plus.w) * 0.5
+        s.settings.query = "theme"
+        scene.invalidate()
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => settings_view(s.themes.active, s, mut v) })
+        assert scene.control(key.child("options-Text Editor-theme").child("palette").child("theme-button")).is_some()
+        assert scene.control(controls.child("gutter").child("numbers")).is_none()
+        s.settings.query = ""
+    }
+}

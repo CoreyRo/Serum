@@ -1,0 +1,276 @@
+namespace serumapp
+
+@derive(Copy, Eq)
+priv enum Window { Main }
+
+priv enum Action {
+    Open(str), Save, Close, Discard(str), ReviewNext(str), Cancel
+    Merge(MergeAction), Scm(ScmAction)
+    Theme(ThemeAction), Settings(SettingsAction), ToggleExplorer
+    Explorer(ExplorerAction), Tab(TabAction), Menu(MenuAction), File(FileAction)
+    Command(CommandAction), Terminal(TerminalAction), TerminalTick, Run(RunAction)
+    Change(u64, ui.FieldChange, ui.Id), Split(u64, ui.Id), Join(u64, ui.Id), Jump(u64, ui.Id)
+}
+
+priv struct Editor {
+    themes: SerumThemes = SerumThemes {}
+    theme_open: bool = false
+    theme_page: u64 = 0
+    active_line: u64 = 0
+    show_explorer: bool = true
+    merge: MergeState = MergeState {}
+    merge_history: MergeHistory = MergeHistory {}
+    source_epoch: u64 = 0
+    scm: ScmState = scm_new()
+    branch: str = ""
+    explorer: ExplorerState = ExplorerState {}
+    tabs: EditorTabs = EditorTabs {}
+    settings: Settings = Settings {}
+    menu: SerumMenu = SerumMenu {}
+    commands: CommandState = CommandState {}
+    terminal: TerminalState = TerminalState {}
+    file: FileState = FileState {}
+    run: RunState = RunState {}
+    root: str
+    folder: str
+    files: Vec<serum.ProjectFile> = []
+    doc: serum.Document
+    fields: Vec<ui.TextField> = []
+    status: str = ""
+    confirm: bool = false
+    review_next: bool = false
+    page: u64 = 0
+}
+
+priv fn browse(mut s: Editor, folder: str) needs { std.sys.Fs } {
+    s.folder = folder.clone()
+    s.files = serum.project_list(s.root, folder)
+    explorer_sync(mut s)
+}
+
+priv fn launch_path(flavor: std.path.PathFlavor, base: str, path: str) -> str {
+    std.path.normalize_in(flavor, std.path.anchor_in(flavor, base, path))
+}
+
+priv fn startup(path: str) -> Editor needs { std.sys.Fs, std.sys.Env } {
+    let target = serum.project_path(launch_path(std.path.host_flavor(), std.path.resolve(".") ?? "", path))
+    let folder = serum.project_allowed(target, target, true)
+    let root = if folder { target.clone() } else { serum.project_path(std.path.parent(target) ?? "") }
+    let s = Editor { root: root.clone(), folder: root.clone(), doc: serum.document("", ""), themes: serum_themes() }
+    s.settings = serum_settings()
+    s.branch = chrome_branch(s.root)
+    browse(mut s, root)
+    if !folder { open_editor_path(mut s, target) }
+    s
+}
+
+priv fn change_span(mut s: Editor, first: u64, start: u64, last: u64, end: u64, insert: str) -> u64 {
+    let before = if s.merge.open { serum.document_text(s.doc) } else { "" }
+    let .Some((next, pos)) = serum.edit_document(mut s.doc, first, start, last, end, insert) else { return first }
+    for i in first..last+1 { let _ = (try s.fields.remove(first)).ok() }
+    for i in first..next+1 {
+        let _ = (try s.fields.insert(i, ui.TextField { value: s.doc.lines[i].clone() })).ok()
+    }
+    s.fields[next].select(pos, pos)
+    if s.merge.open { merge_record(mut s.merge.history, before, serum.document_text(s.doc)) }
+    merge_scan_rows(mut s, first, next)
+    s.status = ""
+    next
+}
+
+priv fn update(mut s: Editor, move action: Action, mut cmds: ui.Cmds<Action>) needs { std.sys.Fs, std.sys.Env } {
+    if s.merge.open {
+        match action {
+            .Merge(_) => ()
+            .Change(_, _, _) | .Split(_, _) | .Join(_, _) | .Jump(_, _) => if s.merge.compare { return }
+            _ => return
+        }
+    }
+    if s.confirm {
+        match action {
+            .Cancel | .Discard(_) | .ReviewNext(_) => ()
+            _ => return
+        }
+    }
+    let next = s.fields.len()
+    let scope = ui.Id.none()
+    match move action {
+        .Merge(change) => merge_update(mut s, move change)
+        .Scm(_) => return
+        .Theme(change) => theme_action(mut s, move change)
+        .Tab(change) => editor_tab_action(mut s, move change, mut cmds)
+        .Close => request_editor_exit(mut s, mut cmds)
+        .Open(path) => {
+            open_editor_path(mut s, path)
+            if path == s.doc.path {
+                s.settings.open = false
+                let folder = serum.project_path(std.path.parent(path) ?? s.root.clone())
+                if folder != s.folder { browse(mut s, folder) }
+            }
+        }
+        .Cancel => { s.review_next = false; cancel_tab_close(mut s) }
+        .ReviewNext(path) => if path == s.tabs.closing { s.review_next = false }
+        .Discard(path) => {
+            if s.review_next || path != s.tabs.closing { return }
+            discard_editor_tab(mut s, mut cmds)
+            // A second click at the same position must not discard the next draft.
+            s.review_next = s.confirm
+        }
+        .Settings(change) => settings_update(mut s, move change)
+        .Menu(change) => menu_update(mut s, move change, mut cmds)
+        .Explorer(change) => explorer_update(mut s, move change)
+        .File(change) => file_update(mut s, move change, mut cmds)
+        .ToggleExplorer => {
+            s.show_explorer = !s.show_explorer || s.scm.open
+            s.scm.open = false
+        }
+        .Command(change) => {
+            if !s.confirm && command_update(mut s, move change, mut cmds) is .Some(next_action) { cmds.send(move next_action) }
+        }
+        .Terminal(_) | .TerminalTick | .Run(_) => return
+        .Save => {
+            if s.doc.path.is_empty() || !s.doc.dirty { return }
+            let issue = serum.save_document(s.root, mut s.doc)
+            s.status = if issue.is_empty() { "Saved" } else { move issue }
+            if !s.doc.dirty { cancel_tab_close(mut s) }
+        }
+        .Change(i, change, parent) => {
+            if i >= s.fields.len() || parent != source_scope(s) { return }
+            if change.basis is .Some(version) && version != s.fields[i].rev { return }
+            s.active_line = i
+            if change.text.contains("\n") || change.text.contains("\r") {
+                let a = change.selection.anchor
+                let b = change.selection.caret
+                next = change_span(mut s, i, std.num.min(a, b), i, std.num.max(a, b), change.text)
+                scope = parent
+            } else {
+                if (change.operation is .Undo || change.operation is .Redo) && merge_replay(mut s, change.operation is .Redo) { return }
+                let before = if s.merge.open { serum.document_text(s.doc) } else { "" }
+                if !(s.fields[i].apply_change(change) is .Changed) { return }
+                let _ = serum.edit_document(mut s.doc, i, 0, i, s.doc.lines[i].len(), s.fields[i].value)
+                if s.merge.open { merge_record(mut s.merge.history, before, serum.document_text(s.doc)) }
+                merge_scan_rows(mut s, i, i)
+                s.status = ""
+            }
+        }
+        .Split(i, parent) => {
+            if i >= s.fields.len() || parent != source_scope(s) { return }
+            let sel = s.fields[i].selection
+            next = change_span(mut s, i, std.num.min(sel.anchor, sel.caret), i, std.num.max(sel.anchor, sel.caret), "\n")
+            scope = parent
+        }
+        .Join(i, parent) => {
+            if i == 0 || i >= s.fields.len() || parent != source_scope(s) { return }
+            next = change_span(mut s, i-1, s.doc.lines[i-1].len(), i, 0, "")
+            scope = parent
+        }
+        .Jump(i, parent) => { if parent != source_scope(s) { return }; next = i; scope = parent }
+    }
+    if !scope.is_none() && next < s.fields.len() {
+        s.active_line = next
+        s.page = next/100
+        cmds.focus(scope.child("page-${s.page}").child("row-$next").child("code"))
+    }
+}
+
+priv fn dispatch(mut s: Editor, move action: Action, mut cmds: ui.Cmds<Action>,
+        requests: std.sync.Channel<TerminalRequest>, replies: std.sync.Channel<TerminalNotice>) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if s.merge.open && !(action is .TerminalTick) { update(mut s, move action, mut cmds); return }
+    match move action {
+        .Scm(change) => if !s.confirm { scm_update(mut s, move change) }
+        .Terminal(change) => terminal_update(mut s, move change, requests)
+        .Run(change) => run_update(mut s, move change, requests)
+        .TerminalTick => { let _ = terminal_tick(mut s, replies) }
+        other => update(mut s, move other, mut cmds)
+    }
+}
+
+priv fn shell(s: Editor, mut windows: ui.app.Shell<Window, Action>) {
+    let label = if s.doc.path.is_empty() { s.root.clone() } else { s.doc.path.clone() }
+    let mark = if s.doc.dirty { "* " } else { "" }
+    windows.window(.Main, "$mark$label  ·  Serum", 1280.0, 800.0)
+    windows.on_close(.Close)
+    if s.terminal.active { windows.every("terminal", std.time.millis(65), .TerminalTick) }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, pty.PtySys, std.os.Libc } {
+        let args = std.os.args()
+        if args.len() == 1 && (args[0] == "--version" || args[0] == "--help") {
+            let _ = (try std.sys.Stdio.write_out("Serum 0.1.0\nUsage: serum [file or folder]\nCtrl+S saves the open file.\n")).ok()
+            return 0
+        }
+        if args.len() > 1 { return 2 }
+        let state = startup(if args.is_empty() { "." } else { args[0].clone() })
+        let runner = ui.app.Runner.open<Window, Action>()
+        defer runner.close()
+        for face in [18u8, 19u8, 20u8] { runner.font(face, settings_font(face)) }
+        let requests = std.sync.Channel.new<TerminalRequest>(32)
+        defer std.sync.Channel.release(move requests)
+        let replies = std.sync.Channel.new<TerminalNotice>(8)
+        defer std.sync.Channel.release(move replies)
+        let code: u8 = 0
+        scope {
+            let task = fork { provide { std.sys.Env.Snapshot } { terminal_worker(requests, replies) } }
+            while runner.next(mut state, shell, draw, { mut s, move action, mut cmds =>
+                dispatch(mut s, move action, mut cmds, requests, replies)
+            }) {
+                if runner.has_open_error(.Main) { code = 1; break }
+                if menu_clipboard(mut state, mut runner) { runner.invalidate(.Main) }
+                if source_sync(mut state, mut runner) { runner.invalidate(.Main) }
+            }
+            requests.close()
+            replies.close()
+            std.tasks.Task.join_ok(move task)
+        }
+        code
+    }
+}
+
+test "Serum ignores queued editor changes from another tab or a stale paste" {
+    provide { std.sys.Host } {
+        let s = Editor { root: "", folder: "", doc: serum.document("b", "a\nb"),
+            fields: [ui.TextField { value: "a" }, ui.TextField { value: "b" }] }
+        let cmds = ui.Cmds.new<Action>()
+        let previous = ui.key("old-tab")
+        update(mut s, .Split(0, previous), mut cmds)
+        update(mut s, .Join(1, previous), mut cmds)
+        update(mut s, .Jump(1, previous), mut cmds)
+        let old = ui.FieldChange { operation: .Paste, selection: s.fields[0].selection, text: "z\nx" }
+        update(mut s, .Change(0, move old, previous), mut cmds)
+        let scope = source_scope(s)
+        let stale = ui.FieldChange { operation: .Paste, selection: s.fields[0].selection, text: "z\nx", basis: .Some(s.fields[0].rev+1) }
+        update(mut s, .Change(0, move stale, scope), mut cmds)
+        assert !s.doc.dirty && s.active_line == 0 && serum.document_text(s.doc) == "a\nb"
+        update(mut s, .Split(0, scope), mut cmds)
+        assert s.doc.dirty && s.fields.len() == 3
+    }
+}
+
+test "Serum requires review before discarding a second draft on exit" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let s = Editor { root: "/p", folder: "/p", doc: serum.document("", "") }
+        let cmds = ui.Cmds.new<Action>()
+        std.sys.Fs.make_dir_all("/p")?
+        for path in ["/p/a", "/p/b"] {
+            std.sys.Fs.write_atomic(path, "file")?
+            open_editor_path(mut s, path)
+            let _ = change_span(mut s, 0, 0, 0, 0, "draft ")
+        }
+        update(mut s, .Close, mut cmds)
+        let first = s.tabs.closing.clone()
+        let source = source_scope(s)
+        update(mut s, .Split(0, source), mut cmds)
+        assert s.fields.len() == 1
+        update(mut s, .Discard(first.clone()), mut cmds)
+        let second = s.tabs.closing.clone()
+        assert first != second && s.confirm && s.review_next
+        update(mut s, .Discard(second.clone()), mut cmds)
+        assert s.tabs.order.len() == 1 && s.doc.dirty
+        update(mut s, .ReviewNext(second.clone()), mut cmds)
+        update(mut s, .Discard(first.clone()), mut cmds)
+        assert s.doc.dirty && !s.review_next && s.confirm
+        update(mut s, .Cancel, mut cmds)
+        assert !s.confirm && serum.document_text(s.doc) == "draft file"
+    }
+}

@@ -1,0 +1,89 @@
+namespace serumapp
+
+priv fn picker_fixture() -> Editor {
+    let parent = SerumTheme { name: "Blood", author: "Sinus" }
+    let themes = SerumThemes { active: parent.clone(), parent: parent.clone(), follow: true,
+        choices: [parent.clone(), SerumTheme { name: "One Dark Pro", author: "binaryify" },
+            SerumTheme { name: "Dawn", author: "Day" }, SerumTheme { name: "Dawn", author: "Night" },
+            SerumTheme { name: "Ocean", author: "Community", bg: 0x07162b }] }
+    Editor { root: "", folder: "", themes: move themes,
+        doc: serum.document("file.blood", ""), fields: [ui.TextField {}] }
+}
+
+test "Serum theme picker shows follow reset and custom choices beside an empty document" {
+    let s = picker_fixture()
+    assert s.themes.follow
+    s.theme_open = true
+    s.theme_page = 1
+    let scene = ui.Scene.open<Action>(256, 850.0, 540.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => draw(.Main, s, mut v) })
+    let base = ui.key("serum").child("desktop")
+    assert scene.control(base.child("toolbar").child("theme-button")).is_some()
+    let chooser = base.child("theme-picker")
+    for key in ["follow", "back", "done"] { assert scene.control(chooser.child("header").child(key)).is_some() }
+    assert scene.control(chooser.child("header").child("more")).is_none()
+    let .Some(button) = scene.rect_of(chooser.child("theme-4").child("choose")) else { assert false; return }
+    assert button.x >= 0.0 && button.x + button.w <= 850.0 && button.h == 30.0
+    let .Some(panes) = scene.rect_of(base.child("panes")) else { assert false; return }
+    assert button.y + button.h <= panes.y && panes.h > 0.0
+    let .Some(divider) = scene.rect_of(chooser.child("header-edge")) else { assert false; return }
+    assert divider.h == 1.0 && divider.w > 0.0 && divider.y + divider.h <= button.y
+    s.theme_page = 0
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => draw(.Main, s, mut v) })
+    for i in 1..4 {
+        let .Some(edge) = scene.rect_of(chooser.child("choice-edge-$i")) else { assert false; return }
+        let .Some(before) = scene.rect_of(chooser.child("theme-${i-1}").child("choose")) else { assert false; return }
+        let .Some(after) = scene.rect_of(chooser.child("theme-$i").child("choose")) else { assert false; return }
+        assert edge.h == 1.0 && edge.w == divider.w
+        assert before.y + before.h <= edge.y && edge.y + edge.h <= after.y
+    }
+}
+
+test "Serum theme picker applies saved identity follows Sinus and keeps the draft and caret intact" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("LOCALAPPDATA", "C:/test")
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/test")
+        let folder = serum_theme_folder(false)
+        std.sys.Fs.make_dir_all(folder)?
+        let s = picker_fixture()
+        let _ = change_span(mut s, 0, 0, 0, 0, "猫")
+        s.fields[0].select(3, 0)
+        theme_action(mut s, .Toggle)
+        theme_action(mut s, .Page(2))
+        assert s.theme_open && s.theme_page == 0
+        theme_action(mut s, .Choose(4))
+        assert s.themes.follow && s.theme_open
+        theme_action(mut s, .Page(1))
+        theme_action(mut s, .Choose(4))
+        assert !s.themes.follow && !s.theme_open && s.themes.active.name == "Ocean"
+        assert s.themes.active.author == "Community" && s.themes.active.bg == 0x07162b
+        theme_action(mut s, .Toggle)
+        assert s.theme_page == 1
+        theme_action(mut s, .Follow)
+        assert !s.theme_open && s.themes.follow && s.themes.active.name == "Blood"
+        assert s.doc.dirty && serum.document_text(s.doc) == "猫"
+        assert s.fields[0].selection.anchor == 3 && s.fields[0].selection.caret == 0
+    }
+}
+
+
+test "Serum theme button centers both the Sinus and standalone labels within the toolbar" {
+    let s = Editor { root: "", folder: "", doc: serum.document("", "") }
+    for follow in [true, false] {
+        s.themes.follow = follow
+        let scene = ui.Scene.open<Action>(64, 360.0, 58.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v =>
+            v.row("toolbar", ui.Box { h: .Fixed { pt: 56.0 }, align: .Center }) { mut v => theme_button(s.themes.active, s, mut v) }
+        })
+        let key = ui.key("toolbar").child("theme-button")
+        assert scene.control(key).is_some()
+        let .Some(box) = scene.rect_of(key) else { assert false; return }
+        let .Some(label) = scene.rect_of(key.child("label")) else { assert false; return }
+        assert box.h == 32.0 && label.h > 0.0 && label.w > 0.0
+        assert std.f32.abs(label.y + label.h/2.0 - box.y - box.h/2.0) <= 0.51
+        assert std.f32.abs(label.x + label.w/2.0 - box.x - box.w/2.0) <= 0.51
+    }
+}

@@ -1,0 +1,160 @@
+namespace serumapp
+
+test "Standalone terminal opens on demand and submits only an explicit command for its own session" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/fixture")?
+        let state = Editor { root: "/fixture", folder: "/fixture", doc: serum.document("", "") }
+        let requests = std.sync.Channel.unbounded<TerminalRequest>()
+        defer std.sync.Channel.release(move requests)
+        let replies = std.sync.Channel.unbounded<TerminalNotice>()
+        defer std.sync.Channel.release(move replies)
+        terminal_update(mut state, .Toggle, requests)
+        assert state.terminal.open && requests.len() == 0
+        terminal_update(mut state, .Start("/other"), requests)
+        assert requests.len() == 0
+        terminal_update(mut state, .Start("/fixture"), requests)
+        let start = requests.try_recv()?
+        assert start.op is .Start(path) && path == "/fixture"
+        terminal_update(mut state, .Input(start.id, "echo displayed"), requests)
+        assert requests.len() == 0
+        terminal_update(mut state, .Send(start.id + 1), requests)
+        assert requests.len() == 0
+        terminal_update(mut state, .Input(start.id, "line one\nline two"), requests)
+        terminal_update(mut state, .Send(start.id), requests)
+        assert requests.len() == 0 && state.terminal.status.contains("one command")
+        terminal_update(mut state, .Input(start.id, "echo displayed"), requests)
+        terminal_update(mut state, .Send(start.id), requests)
+        assert requests.try_recv()?.op is .Line(line) && line == "echo displayed"
+        assert state.terminal.input.is_empty()
+        assert replies.try_send(TerminalNotice { id: start.id + 1, screen: "stale", closed: true }).is_ok()
+        assert !terminal_tick(mut state, replies) && state.terminal.active
+        assert replies.try_send(TerminalNotice { id: start.id, screen: "complete", status: "Shell stopped.", closed: true }).is_ok()
+        assert terminal_tick(mut state, replies) && !state.terminal.active && state.terminal.screen == "complete"
+        terminal_update(mut state, .Send(start.id), requests)
+        assert requests.len() == 0
+    }
+}
+
+test "Standalone terminal starts in its chosen folder and stops its real shell on request" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("serum-terminal-fixture")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = serum.project_path(temp.path())
+        std.sys.Fs.write_atomic(temp.join("fixture.txt")?, "SAMPLE-RESULT-193\n")?
+        let requests = std.sync.Channel.new<TerminalRequest>(8)
+        defer std.sync.Channel.release(move requests)
+        let replies = std.sync.Channel.new<TerminalNotice>(8)
+        defer std.sync.Channel.release(move replies)
+        assert requests.try_send(TerminalRequest { id: 10, op: .Start(root) }).is_ok()
+        assert requests.try_send(TerminalRequest { id: 9, op: .Line("exit") }).is_ok()
+        let command = if std.path.host_flavor() is .Windows { "type fixture.txt" } else { "cat fixture.txt" }
+        assert requests.try_send(TerminalRequest { id: 10, op: .Line(command) }).is_ok()
+        let seen = false
+        let closed = false
+        let status = ""
+        scope {
+            let job = fork { provide { std.sys.Env.Snapshot } { terminal_worker(requests, replies) } }
+            let deadline = std.sys.Clock.now() + 10000000000
+            while std.sys.Clock.now() < deadline {
+                let .Ok(update) = replies.recv_timeout(100000000) else { continue }
+                if update.closed { status = update.status.clone(); closed = status == "Shell stopped."; break }
+                if !seen && update.screen.contains("SAMPLE-RESULT-193") {
+                    seen = true
+                    assert requests.try_send(TerminalRequest { id: 10, op: .Stop }).is_ok()
+                }
+            }
+            requests.close()
+            replies.close()
+            std.tasks.Task.join_ok(move job)
+        }
+        if !seen || !closed { std.sys.Stdio.write_out("Terminal fixture: folder output=$seen, close status=$status\n")? }
+        assert seen && closed
+    }
+}
+
+test "Standalone terminal pages through scrollback and protects command sessions from typed input" {
+    provide { std.sys.MemFs } {
+        let s = Editor { root: "/fixture", folder: "/fixture", doc: serum.document("", "") }
+        s.terminal = TerminalState { open: true, active: true, command: true, id: 12, folder: s.root.clone(),
+            screen: "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", input: "" }
+        let requests = std.sync.Channel.unbounded<TerminalRequest>()
+        defer std.sync.Channel.release(move requests)
+        assert terminal_screen_page(s.terminal.screen, 0).starts_with("three\n")
+        terminal_update(mut s, .Page(true), requests)
+        assert s.terminal.offset == 2 && terminal_screen_page(s.terminal.screen, 2).ends_with("six")
+        terminal_update(mut s, .Page(false), requests)
+        terminal_update(mut s, .Input(12, "ignored"), requests)
+        terminal_update(mut s, .Send(12), requests)
+        assert s.terminal.offset == 0 && requests.len() == 0 && s.terminal.input.is_empty()
+        terminal_update(mut s, .Stop(12), requests)
+        assert requests.try_recv()?.op is .Stop
+    }
+}
+
+test "Standalone terminal panel separates shell entry from read-only command output" {
+    let s = Editor { root: "/fixture", folder: "/fixture", doc: serum.document("", "") }
+    let scene = ui.Scene.open<Action>(96, 800.0, 320.0)
+    let window = ui.Window.headless(.Dark)
+    let panel = ui.key("terminal-panel")
+    let toolbar = panel.child("toolbar")
+    s.terminal.open = true
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => terminal_view(s.themes.active, s, mut v) })
+    assert scene.control(toolbar.child("start")).is_some() && scene.control(panel.child("command").child("input")).is_none()
+    s.terminal.active = true
+    s.terminal.folder = s.root.clone()
+    s.terminal.screen = "sample output"
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => terminal_view(s.themes.active, s, mut v) })
+    assert scene.control(toolbar.child("stop")).is_some() && scene.control(toolbar.child("interrupt")).is_some()
+    let .Some(field) = scene.rect_of(panel.child("command").child("input")) else { assert false; return }
+    let .Some(run) = scene.rect_of(panel.child("command").child("run")) else { assert false; return }
+    let .Some(hide) = scene.rect_of(toolbar.child("hide")) else { assert false; return }
+    let .Some(stop) = scene.rect_of(toolbar.child("stop")) else { assert false; return }
+    let .Some(top) = scene.rect_of(panel.child("toolbar-divider")) else { assert false; return }
+    let .Some(bottom) = scene.rect_of(panel.child("input-divider")) else { assert false; return }
+    assert field.w > 60.0 && field.h == run.h && field.y == run.y
+    assert stop.y == hide.y && stop.h == hide.h && hide.x + hide.w == run.x + run.w
+    assert top.h == 1.0 && bottom.h == 1.0 && top.x == bottom.x && top.w == bottom.w
+    assert hide.y + hide.h <= top.y && top.y < bottom.y && bottom.y + bottom.h <= field.y
+    s.terminal.command = true
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => terminal_view(s.themes.active, s, mut v) })
+    assert scene.control(panel.child("command").child("input")).is_none() && scene.control(toolbar.child("stop")).is_some()
+    assert scene.rect_of(panel.child("input-divider")).is_none() && scene.rect_of(panel.child("toolbar-divider")).is_some()
+}
+
+test "Standalone terminal executes reviewed Blood check in a fresh project without a shell" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("serum-blood-check")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let folder = serum.project_path(temp.path())
+        let compiler = run_compiler_path(folder)
+        std.sys.Fs.write_atomic(temp.join("package.blood")?, "Package { name: \"fixture\", entry: \"fixture.main\" }")?
+        std.sys.Fs.write_atomic(temp.join("main.blood")?, "namespace fixture\npub fn main() -> u64 { 1 }\n")?
+        assert run_manifest(folder) && run_compiler_allowed(folder, compiler)
+        let requests = std.sync.Channel.new<TerminalRequest>(4)
+        let replies = std.sync.Channel.new<TerminalNotice>(4)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        assert requests.try_send(TerminalRequest { id: 21, op: .Run(folder, compiler, "check") }).is_ok()
+        let status = ""
+        let screen = ""
+        scope {
+            let job = fork { provide { std.sys.Env.Snapshot } { terminal_worker(requests, replies) } }
+            let until = std.sys.Clock.now() + 20000000000
+            while std.sys.Clock.now() < until {
+                let .Ok(update) = replies.recv_timeout(100000000) else { continue }
+                if update.closed { status = update.status.clone(); screen = update.screen.clone(); break }
+            }
+            requests.close()
+            replies.close()
+            std.tasks.Task.join_ok(move job)
+        }
+        let output = screen.trim()
+        let checked = output.contains("ok") || output.starts_with("clean")
+        if !checked || status != "Command exited with code 0." {
+            std.sys.Stdio.write_out("Blood check fixture status: $status\n${screen}\n")?
+        }
+        assert checked && status == "Command exited with code 0."
+    }
+}

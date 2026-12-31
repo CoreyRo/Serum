@@ -1,0 +1,161 @@
+namespace serumapp
+
+// Sinus publishes only Appearance.theme, author and saved theme colors.
+// Keep the standalone defaults in sync with the built-in Blood palette.
+priv struct SerumTheme {
+    name: str = "Blood", author: str = "Sinus"
+    bg: u32 = 0x0a0a0a, rail: u32 = 0x101010, surface: u32 = 0x171717
+    control: u32 = 0x202020, selected: u32 = 0x351319, hover: u32 = 0x2c1a1e, line: u32 = 0x333333
+    text: u32 = 0xe3e1dd, title: u32 = 0xf2f2f2, muted: u32 = 0xa6a3a2
+    accent: u32 = 0xff4057, on_accent: u32 = 0x080808, warning: u32 = 0xff896f
+    keyword: u32 = 0xff4057, string: u32 = 0xe9b873, number: u32 = 0xe9b873
+    comment: u32 = 0x948f91, function: u32 = 0xe3e1dd
+    type_name: u32 = 0xc3aa94, operator: u32 = 0xa69f9e, property: u32 = 0xe3e1dd
+}
+
+priv struct SerumThemes {
+    active: SerumTheme = SerumTheme {}
+    choices: Vec<SerumTheme> = []
+    follow: bool = true
+    parent: SerumTheme = SerumTheme {}
+}
+
+@derive(std.Json)
+priv struct ThemeRef { name: str = "", author: str = "" }
+
+@derive(std.Json)
+priv struct SharedTheme {
+    name: str, author: str, background: str, foreground: str, accent: str
+    sidebar: str = "", panel: str = "", syntax: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct SharedAppearance {
+    theme: str = "Blood", author: str = "Sinus", saved: Vec<SharedTheme> = []
+}
+
+priv fn serum_theme_folder(parent: bool) -> str needs { std.sys.Env } {
+    let windows = std.path.host_flavor() is .Windows
+    let root = std.sys.Env.var_non_empty(if windows { "LOCALAPPDATA" } else { "XDG_DATA_HOME" }) ?? ""
+    if !std.path.OsPath.from_str(root).is_absolute() {
+        let home = std.sys.Env.var_non_empty(if windows { "USERPROFILE" } else { "HOME" }) ?? ""
+        if !std.path.OsPath.from_str(home).is_absolute() { return "" }
+        root = if windows { home.clone() } else { std.path.join(home, ".local/share") }
+    }
+    let name = if parent { if windows { "Pulse" } else { "pulse" } } else if windows { "Serum" } else { "serum" }
+    serum.project_path(std.path.join(root, name))
+}
+
+priv fn theme_read(parent: bool) -> str needs { std.sys.Fs, std.sys.Env } {
+    let folder = serum_theme_folder(parent)
+    if folder.is_empty() { return "" }
+    let path = std.path.join(folder, if parent { "serum-themes.json" } else { "theme.json" })
+    if !serum.project_allowed(folder, path, false) { return "" }
+    let .Ok(raw) = try std.sys.Fs.read_regular_bounded_nofollow(path, if parent { 2097152 } else { 2048 }) else { return "" }
+    raw.to_str() ?? ""
+}
+
+priv fn theme_label_valid(value: str) -> bool {
+    if value.is_empty() || value.len() > 160 || value.trim() != value { return false }
+    for c in value.chars() { if c < 32 || c == 127 { return false } }
+    true
+}
+
+priv fn serum_save_theme(theme: Option<SerumTheme>) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let selected = ThemeRef {}
+    if theme is .Some(item) {
+        if !theme_label_valid(item.name) || !theme_label_valid(item.author) { return false }
+        selected.name = item.name.clone()
+        selected.author = item.author.clone()
+    }
+    let folder = serum_theme_folder(false)
+    if folder.is_empty() || (try std.sys.Fs.make_dir_all(folder)).is_err() || !serum.project_allowed(folder, folder, true) { return false }
+    let path = std.path.join(folder, "theme.json")
+    if (std.sys.Fs.exists(path) ?? true) && !serum.project_allowed(folder, path, false) { return false }
+    (try std.sys.Fs.write_atomic(path, std.json.encode(selected))).is_ok()
+}
+
+priv fn serum_rgb(value: str) -> Option<u32> {
+    let hex = value.trim()
+    if hex.starts_with("#") { hex = hex[1..hex.len()].clone() }
+    if hex.len() != 6 && hex.len() != 8 { return .None }
+    for c in hex.chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102) { return .None }
+    }
+    let parsed: Option<u64> = try std.num.parse_u64_radix(hex[0..6], 16)
+    let .Some(n) = parsed else { return .None }
+    .Some(std.u64.to_u32(n))
+}
+
+// Match Sinus's sRGB blending and contrast threshold for imported themes.
+priv fn serum_mix(a: u32, b: u32, t: f32) -> u32 {
+    let c = ui.Color.mix_srgb(ui.Color.from_rgb(a, 1.0), ui.Color.from_rgb(b, 1.0), t)
+    std.u8.to_u32(ui.linear_to_srgb_u8(c.r)) * 65536 + std.u8.to_u32(ui.linear_to_srgb_u8(c.g)) * 256 + std.u8.to_u32(ui.linear_to_srgb_u8(c.b))
+}
+
+priv fn serum_luma(rgb: u32) -> f32 {
+    let c = ui.Color.from_rgb(rgb, 1.0)
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+}
+
+priv fn serum_readable(bg: u32, color: u32, fallback: u32) -> u32 {
+    let a = serum_luma(bg) + 0.05
+    let b = serum_luma(color) + 0.05
+    if a >= b * 3.0 || b >= a * 3.0 { color } else { fallback }
+}
+
+priv fn serum_palette(item: SharedTheme) -> Option<SerumTheme> {
+    if !theme_label_valid(item.name) || !theme_label_valid(item.author) { return .None }
+    let .Some(bg) = serum_rgb(item.background) else { return .None }
+    let bright: u32 = if serum_luma(bg) > 0.18 { 0x101216 } else { 0xf8f9fc }
+    let text = serum_readable(bg, serum_rgb(item.foreground) ?? 0xabb2bf, bright)
+    let accent = serum_readable(bg, serum_rgb(item.accent) ?? 0x61afef, text)
+    let surface = serum_readable(text, serum_rgb(item.panel) ?? bg, serum_mix(bg, text, 0.06))
+    let rail = serum_readable(text, serum_rgb(item.sidebar) ?? bg, serum_mix(bg, text, 0.04))
+    let muted = serum_mix(text, bg, 0.13)
+    let pa = SerumTheme { name: item.name.clone(), author: item.author.clone(), bg, rail, surface,
+        control: serum_mix(surface, text, 0.055), selected: serum_mix(bg, accent, 0.18), hover: serum_mix(bg, accent, 0.25),
+        line: serum_mix(bg, text, 0.21), text, title: serum_mix(text, bright, 0.75), muted,
+        accent, on_accent: if serum_luma(accent) > 0.18 { 0x14161a } else { 0xffffff },
+        warning: serum_readable(bg, 0xe06c75, text), keyword: serum_readable(bg, 0xc678dd, text),
+        number: serum_readable(bg, 0xd19a66, text), string: serum_readable(bg, 0x98c379, text),
+        comment: muted, function: serum_readable(bg, 0x56b6c2, text),
+        type_name: serum_readable(bg, 0xe5c07b, text), operator: serum_mix(text, bright, 0.75), property: accent }
+    // Sinus syntax slots: plain, keyword, number, string, comment, type, function, property, operator.
+    for i in 0..std.num.min(item.syntax.len(), 9) {
+        let .Some(rgb) = serum_rgb(item.syntax[i]) else { continue }
+        if serum_readable(bg, rgb, bg) == bg { continue }
+        match i {
+            1 => pa.keyword = rgb
+            2 => pa.number = rgb
+            3 => pa.string = rgb
+            4 => pa.comment = rgb
+            5 => pa.type_name = rgb
+            6 => pa.function = rgb
+            7 => pa.property = rgb
+            8 => pa.operator = rgb
+            _ => ()
+        }
+    }
+    .Some(move pa)
+}
+
+priv fn serum_themes() -> SerumThemes needs { std.sys.Fs, std.sys.Env } {
+    let shared = std.json.decode<SharedAppearance>(theme_read(true)) ?? SharedAppearance {}
+    let chosen = std.json.decode<ThemeRef>(theme_read(false)) ?? ThemeRef {}
+    let result = SerumThemes { choices: [SerumTheme {}] }
+    let dark = SharedTheme { name: "One Dark Pro", author: "binaryify", background: "#282C34",
+        foreground: "#ABB2BF", accent: "#61AFEF", sidebar: "#21252B", panel: "#2C313C" }
+    if serum_palette(dark) is .Some(theme) { result.choices.push(move theme) }
+    for item in shared.saved {
+        if item.name == "Blood" && item.author == "Pulse" { continue }
+        let known = for c in result.choices { if c.name == item.name && c.author == item.author { break true } } else { false }
+        if !known && serum_palette(item) is .Some(theme) { result.choices.push(move theme) }
+    }
+    for c in result.choices {
+        if c.name == shared.theme && c.author == shared.author { result.parent = c.clone() }
+        if c.name == chosen.name && c.author == chosen.author { result.follow = false; result.active = c.clone() }
+    }
+    if result.follow { result.active = result.parent.clone() }
+    result
+}

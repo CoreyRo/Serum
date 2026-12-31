@@ -1,0 +1,76 @@
+namespace serumapp
+
+test "Serum command launcher ranks exact prefix and fuzzy matches and routes only current results" {
+    provide { std.sys.MemFs } {
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("/src/main.blood", "draft") }
+        let cmds = ui.Cmds.new<Action>()
+        let _ = command_update(mut s, .Palette, mut cmds)
+        assert s.commands.open && !s.commands.files && !s.commands.matches.is_empty()
+        let _ = command_update(mut s, .Query("tg f exp"), mut cmds)
+        assert s.commands.matches.len() == 1
+        assert command_update(mut s, .Choose("save"), mut cmds).is_none() && s.commands.open
+        assert command_update(mut s, .Accept, mut cmds) is .Some(.ToggleExplorer)
+        assert !s.commands.open && command_update(mut s, .Choose("save"), mut cmds).is_none()
+        let exact = command_score("Open", "open") ?? std.u64.MAX
+        let prefix = command_score("Open Folder", "open") ?? std.u64.MAX
+        let partial = command_score("Quick Open File", "open") ?? std.u64.MAX
+        let fuzzy = command_score("Option Panel", "opnl") ?? std.u64.MAX
+        assert exact < prefix && prefix < partial && partial < fuzzy && fuzzy < std.u64.MAX
+        assert command_score("模型文档", "模档").is_some()
+        assert command_score("abc", "ca").is_none()
+    }
+}
+
+test "Serum command launcher keeps its query and selection clickable at compact and desktop widths" {
+    provide { std.sys.MemFs } {
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+        let cmds = ui.Cmds.new<Action>()
+        let _ = command_update(mut s, .Palette, mut cmds)
+        let _ = command_update(mut s, .Query("theme"), mut cmds)
+        let widths: Vec<f32> = [340.0, 1100.0]
+        for width in widths {
+            let scene = ui.Scene.open<Action>(1024, width, 590.0)
+            let window = ui.Window.headless(.Dark)
+            let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => draw(.Main, s, mut v) })
+            let panel = ui.key("serum").child("command-overlay").child("position").child("command-launcher")
+            assert scene.rect_of(panel.child("query")).is_some()
+            let id = panel.child("result-0")
+            let .Some(rect) = scene.rect_of(id) else { assert false; return }
+            assert rect.x >= 0.0 && rect.x + rect.w <= width && rect.y >= 0.0 && rect.y + rect.h <= 590.0 && rect.h == 30.0
+            assert scene.pick(.Control, rect.x+8.0, rect.y+15.0) == scene.control(id)
+        }
+    }
+}
+
+test "Serum quick open searches nested project files, navigates matches and rejects stale paths" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/src/alpha")?
+        std.sys.Fs.make_dir_all("/src/beta")?
+        std.sys.Fs.make_dir_all("/outside")?
+        std.sys.Fs.write_atomic("/src/alpha/main.blood", "one")?
+        std.sys.Fs.write_atomic("/src/beta/main.blood", "two")?
+        std.sys.Fs.write_atomic("/outside/secret.blood", "private")?
+        std.sys.Fs.symlink("/outside", "/src/alias")?
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+        let cmds = ui.Cmds.new<Action>()
+        let _ = command_update(mut s, .Files, mut cmds)
+        assert s.commands.entries.len() == 2
+        let _ = command_update(mut s, .Query("mn.bl"), mut cmds)
+        assert s.commands.matches.len() == 2
+        let _ = command_update(mut s, .Move(false, 1000), mut cmds)
+        assert command_update(mut s, .Accept, mut cmds) is .Some(.Open(path)) && path == "/src/beta/main.blood"
+        let _ = command_update(mut s, .Files, mut cmds)
+        let _ = command_update(mut s, .Query("alpha/main"), mut cmds)
+        assert s.commands.matches.len() == 1
+        std.sys.Fs.remove("/src/alpha/main.blood")?
+        std.sys.Fs.symlink("/outside/secret.blood", "/src/alpha/main.blood")?
+        assert command_update(mut s, .Accept, mut cmds).is_none()
+        std.sys.Fs.make_dir_all("/src/node_modules")?
+        std.sys.Fs.write_atomic("/src/node_modules/known.js", "known")?
+        let _ = command_update(mut s, .Files, mut cmds)
+        let _ = command_update(mut s, .Query("node_modules/known.js"), mut cmds)
+        assert s.commands.direct && command_update(mut s, .Accept, mut cmds) is .Some(.Open(known)) && known == "/src/node_modules/known.js"
+        s.confirm = true
+        assert command_update(mut s, .Palette, mut cmds).is_none() && !s.commands.open
+    }
+}

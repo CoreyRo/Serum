@@ -1,0 +1,173 @@
+namespace serumapp
+
+priv enum MergeAction {
+    Open(u64, u64, bool), Inline(u64, u64, str)
+    Select(u64, u64), Show(u64, bool), Page(u64, u64), Accept(u64, u64, str), AcceptAll(u64, str)
+    Undo(u64), Redo(u64), Close(u64), Finish(u64)
+}
+
+priv struct MergeEdit { before: str, after: str }
+priv struct MergeHistory { entries: Vec<MergeEdit> = [], cursor: u64 = 0 }
+priv struct MergeState {
+    open: bool = false, compare: bool = false, generation: u64 = 0
+    page: u64 = 0, hunk: u64 = 0, original: str = "", saved: Option<ParkedTab> = .None
+    plan: serum.MergePlan = serum.MergePlan {}
+    valid_text: bool = true
+    history: MergeHistory = MergeHistory {}
+}
+
+priv fn merge_record(mut history: MergeHistory, before: str, after: str) {
+    if before == after { return }
+    while history.entries.len() > history.cursor { let _ = (try history.entries.pop()).ok() }
+    if history.entries.len() >= 16 { let _ = (try history.entries.remove(0)).ok() }
+    history.entries.push(MergeEdit { before: before.clone(), after: after.clone() })
+    history.cursor = history.entries.len()
+}
+
+priv fn merge_rescan(mut s: Editor) {
+    s.merge.generation += 1
+    s.merge.page = 0
+    let text = serum.document_text(s.doc)
+    s.merge.plan = serum.merge_parse(text)
+    s.merge.valid_text = !s.merge.open || (text.len() <= 1048576 && !text.contains("\x00") && serum.line_issue(text).is_empty())
+    if s.merge.hunk >= s.merge.plan.hunks.len() {
+        s.merge.hunk = if s.merge.plan.hunks.is_empty() { 0 } else { s.merge.plan.hunks.len()-1 }
+    }
+}
+
+// A plain edit can affect an ordinary document's marker grammar only when
+// a touched row or its neighbour can start a marker (including a Setext rule).
+priv fn merge_scan_rows(mut s: Editor, first: u64, last: u64) {
+    if !s.merge.open && s.merge.plan.valid && s.merge.plan.hunks.is_empty() {
+        let candidate = false
+        for i in first-std.num.min(1, first)..std.num.min(last+2, s.doc.lines.len()) {
+            let text = s.doc.lines[i].trim()
+            if text.starts_with("<") || text.starts_with(">") || text.starts_with("=") ||
+                text.starts_with("|") || text.starts_with("\u{feff}") || text.contains("\x00") { candidate = true; break }
+        }
+        if !candidate { s.merge.generation += 1; return }
+    }
+    merge_rescan(mut s)
+}
+
+priv fn merge_shortcuts(s: Editor) -> (bool, bool) {
+    let history = if s.merge.open { s.merge.history } else { s.merge_history }
+    if history.entries.is_empty() { return (false, false) }
+    let text = serum.document_text(s.doc)
+    (merge_can_replay(history, text, false), merge_can_replay(history, text, true))
+}
+
+priv fn merge_replace(mut s: Editor, text: str) {
+    let original = s.doc.original.clone()
+    s.doc = serum.document(s.doc.path, text)
+    s.doc.dirty = original != text
+    s.doc.original = move original
+    s.fields.clear()
+    for line in s.doc.lines { s.fields.push(ui.TextField { value: line.clone() }) }
+    s.active_line = std.num.min(s.active_line, s.fields.len()-1)
+    s.page = s.active_line/100
+    s.source_epoch += 1
+    merge_rescan(mut s)
+}
+
+priv fn merge_open(mut s: Editor, hunk: u64, compare: bool) {
+    if s.merge.open || s.doc.path.is_empty() { return }
+    merge_rescan(mut s)
+    if s.merge.plan.valid && hunk >= s.merge.plan.hunks.len() {
+        s.status = "This buffer contains no unresolved text conflict."
+        return
+    }
+    s.merge.original = serum.document_text(s.doc)
+    s.merge.saved = .Some(ParkedTab { doc: s.doc.clone(), fields: s.fields.clone(), page: s.page,
+        active_line: s.active_line, status: s.status.clone(), history: MergeHistory {} })
+    s.merge.hunk = hunk
+    s.merge.open = true
+    s.merge.compare = compare
+    s.settings.open = false
+    s.source_epoch += 1
+    if s.merge.plan.valid {
+        s.active_line = s.merge.plan.hunks[hunk].start_line
+        s.page = s.active_line/100
+    }
+}
+
+priv fn merge_close(mut s: Editor) {
+    let .Some(saved) = std.mem.replace(mut s.merge.saved, .None) else { return }
+    s.doc = move saved.doc
+    s.fields = move saved.fields
+    s.active_line = saved.active_line
+    s.page = saved.page
+    s.status = move saved.status
+    s.merge = MergeState { generation: s.merge.generation }
+    s.source_epoch += 1
+    merge_rescan(mut s)
+}
+
+priv fn merge_can_finish(s: Editor) -> bool {
+    s.merge.open && s.merge.valid_text && s.merge.plan.valid && s.merge.plan.hunks.is_empty()
+}
+
+priv fn merge_can_replay(history: MergeHistory, text: str, redo: bool) -> bool {
+    if redo { history.cursor < history.entries.len() && text == history.entries[history.cursor].before }
+    else { history.cursor > 0 && text == history.entries[history.cursor-1].after }
+}
+
+priv fn merge_replay(mut s: Editor, redo: bool) -> bool {
+    let history = if s.merge.open { s.merge.history } else { s.merge_history }
+    if !merge_can_replay(history, serum.document_text(s.doc), redo) { return false }
+    let cursor = if redo { history.cursor+1 } else { history.cursor-1 }
+    let target = if redo { history.entries[history.cursor].after.clone() } else { history.entries[cursor].before.clone() }
+    if s.merge.open { s.merge.history.cursor = cursor } else { s.merge_history.cursor = cursor }
+    merge_replace(mut s, target)
+    true
+}
+
+priv fn merge_take(mut s: Editor, start: u64, side: str, all: bool) {
+    let index = for i in 0..s.merge.plan.hunks.len() {
+        if all || s.merge.plan.hunks[i].start == start { break i }
+    } else { return }
+    let before = serum.document_text(s.doc)
+    let .Some(result) = serum.merge_resolve(before, index, side, all) else { return }
+    if s.merge.open { merge_record(mut s.merge.history, before, result) }
+    else { merge_record(mut s.merge_history, before, result) }
+    s.active_line = s.merge.plan.hunks[index].start_line
+    s.merge.hunk = index
+    merge_replace(mut s, result)
+}
+
+priv fn merge_update(mut s: Editor, move action: MergeAction) {
+    let g = s.merge.generation
+    match move action {
+        .Open(version, i, compare) => if version == g { merge_open(mut s, i, compare) }
+        .Inline(version, start, side) => if version == g && !s.merge.open { merge_take(mut s, start, side, false) }
+        .Show(version, compare) => if s.merge.open && version == g && s.merge.compare != compare {
+            s.merge.compare = compare
+            s.merge.generation += 1
+            s.source_epoch += 1
+        }
+        .Page(version, page) => if s.merge.open && version == g && page < 30000 { s.merge.page = page }
+        .Select(version, i) => if s.merge.open && version == g && i < s.merge.plan.hunks.len() {
+            s.merge.page = 0
+            s.merge.generation += 1
+            s.merge.hunk = i
+            s.active_line = s.merge.plan.hunks[i].start_line
+            s.page = s.active_line/100
+        }
+        .Accept(version, start, side) => if s.merge.open && !s.merge.compare && version == g { merge_take(mut s, start, side, false) }
+        .AcceptAll(version, side) => if s.merge.open && !s.merge.compare && version == g { merge_take(mut s, 0, side, true) }
+        .Undo(version) => if version == g { let _ = merge_replay(mut s, false) }
+        .Redo(version) => if version == g { let _ = merge_replay(mut s, true) }
+        .Close(version) => if s.merge.open && version == g { merge_close(mut s) }
+        .Finish(version) => if version == g && !s.merge.compare && merge_can_finish(s) {
+            let result = serum.document_text(s.doc)
+            if result.len() > 1048576 || result.contains("\x00") || !serum.line_issue(result).is_empty() {
+                s.status = "Result must be valid editor text within 1 MiB and 30,000 lines."
+                return
+            }
+            merge_close(mut s)
+            merge_record(mut s.merge_history, serum.document_text(s.doc), result)
+            merge_replace(mut s, result)
+            s.status = "Merge accepted in this buffer. Save to write the file."
+        }
+    }
+}

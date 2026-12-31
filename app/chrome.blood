@@ -1,0 +1,192 @@
+namespace serumapp
+
+priv fn chrome_branch(root: str) -> str needs { std.sys.Fs } {
+    if !serum.project_allowed(root, root, true) { return "" }
+    let dir = std.path.join(root, ".git")
+    let .Ok(meta) = try std.sys.Fs.lstat(dir) else { return "" }
+    if meta.kind != .Dir { return "" }
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir, "HEAD"), 512) else { return "" }
+    let .Ok(raw) = try data.to_str() else { return "" }
+    let head = raw.trim()
+    if !head.starts_with("ref: refs/heads/") || head.len() <= 16 { return "" }
+    let name = head[16..head.len()]
+    for c in name.chars() { if c <= 32 || c == 127 { return "" } }
+    name.clone()
+}
+
+priv fn chrome_contrast(a: u32, b: u32) -> f32 {
+    let light = serum_luma(a) + 0.05
+    let dark = serum_luma(b) + 0.05
+    if light > dark { light / dark } else { dark / light }
+}
+
+priv fn chrome_surface(pa: SerumTheme) -> u32 {
+    if chrome_contrast(pa.bg, pa.rail) >= 1.18 { return pa.rail }
+    serum_mix(pa.rail, pa.text, 0.08)
+}
+
+// Keep the theme's own line when visible. Otherwise derive an edge from its
+// foreground, testing each major surface so neighboring panels share one rule.
+priv fn chrome_edge(pa: SerumTheme) -> u32 {
+    let side = chrome_surface(pa)
+    let colors: [u32; 6] = [pa.line, serum_mix(pa.surface, pa.text, 0.14), serum_mix(pa.surface, pa.text, 0.23),
+        serum_mix(pa.surface, pa.text, 0.32), 0x101010, 0xf4f4f4]
+    let best = pa.line
+    let best_ratio: f32 = 0.0
+    for candidate in colors {
+        let ratio = std.num.min(chrome_contrast(candidate, pa.bg),
+            std.num.min(chrome_contrast(candidate, side), chrome_contrast(candidate, pa.surface)))
+        if ratio >= 1.25 && chrome_contrast(candidate, pa.bg) <= 2.4 { return candidate }
+        if ratio > best_ratio { best_ratio = ratio; best = candidate }
+    }
+    best
+}
+
+priv fn chrome_divider(pa: SerumTheme, mut v: ui.View<Action>, key: str, vertical: bool) {
+    let rule = v.style(ui.Style { bg: .Some(color(chrome_edge(pa))) })
+    let pixel = ui.Sizing.Fixed { pt: 1.0 }
+    v.col(key, ui.Box { w: if vertical { pixel } else { .Fill }, h: if vertical { .Fill } else { pixel }, style: rule }) { mut _v => () }
+}
+
+priv fn chrome_type(mut v: ui.View<Action>, rgb: u32, pt: f32) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color(rgb)), font: ui.Font.sized(pt, 0) })
+}
+
+priv fn chrome_action_button(mut v: ui.View<Action>, key: str, label: str, w: ui.Sizing, h: ui.Sizing,
+    style: ui.StyleId, rgb: u32, pt: f32, move action: Action) {
+    let text = chrome_type(mut v, rgb, pt)
+    v.row(key, ui.Box { w, h, style, align: .Center, justify: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        v.on_click(move action)
+        v.describe_label(label)
+        v.describe_click_label(label)
+        v.text_box("label", label, .Hug, .Hug, text)
+    }
+}
+priv fn chrome_menu(s: Editor, mut v: ui.View<Action>) {
+    let pa = s.themes.active
+    let surface = v.style(ui.Style { bg: .Some(color(pa.surface)) })
+    let title = chrome_type(mut v, pa.title, 18.0)
+    v.row("menu", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, style: surface, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+        v.row("brand", ui.Box { w: .Fixed { pt: 117.0 }, gap: 4.0, align: .Center }) { mut v =>
+            serum_icon(mut v, "mark", "brand", 26.0, pa.title)
+            v.text_box("name", "Serum", .Hug, .Hug, title)
+        }
+        menu_bar(s, mut v)
+    }
+}
+
+priv fn chrome_toolbar(s: Editor, mut v: ui.View<Action>) {
+    let pa = s.themes.active
+    let viewport = v.width()
+    let wide = viewport >= 1000.0
+    let surface = v.style(ui.Style { bg: .Some(color(chrome_surface(pa))) })
+    let title = chrome_type(mut v, pa.title, 15.0)
+    let text = chrome_type(mut v, pa.muted, 13.0)
+    let control = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
+        font: ui.Font.sized(13.0, 0), text_align: .Some(.Center), border_w: 1.0, border: .Some(color(chrome_edge(pa))), pad: ui.Insets.xy(12.0, 0.0), radius: 5.0 })
+    let primary = v.style(ui.Style { color: .Some(color(pa.on_accent)), bg: .Some(color(pa.accent)),
+        font: ui.Font.sized(14.0, 0), text_align: .Some(.Center), pad: ui.Insets.xy(15.0, 0.0), radius: 5.0 })
+    let height = ui.Sizing.Fixed { pt: 32.0 }
+    v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 56.0 }, style: surface,
+        align: .Center, gap: 12.0, pad: ui.Insets.xy(15.0, 0.0) }) { mut v =>
+        serum_icon(mut v, "project-icon", "box", 22.0, pa.accent)
+        v.text_box("project", tab_display_name(s.root, if wide { 24 } else { 12 }), .Hug, .Hug, title)
+        v.spacer("left", .Fill, .Hug)
+        v.row("commands", ui.Box { w: .Fixed { pt: if wide { 330.0 } else { 130.0 } }, h: height,
+            style: control, align: .Center, justify: .Center, gap: 9.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            v.on_click(.Command(.Palette))
+            v.describe_click_label("Open command palette")
+            serum_icon(mut v, "search", "search", 14.0, pa.muted)
+            v.text_box("prompt", if wide { "Find a command" } else { "Commands" }, .Hug, .Hug, text)
+        }
+        v.spacer("right", .Fill, .Hug)
+        if s.doc.dirty && !s.merge.open { chrome_action_button(mut v, "save", "Save", .Hug, height, control, pa.text, 13.0, .Save) }
+        if viewport >= 720.0 { theme_button(pa, s, mut v) }
+        v.row("run", ui.Box { w: .Fixed { pt: 80.0 }, h: height, style: primary, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+            v.on_click(.Run(.Review))
+            v.describe_click_label("Review workspace run")
+            serum_icon(mut v, "play", "run", 14.0, pa.on_accent)
+            let ink = chrome_type(mut v, pa.on_accent, 14.0)
+            v.text_box("label", "Run", .Hug, .Hug, ink)
+        }
+    }
+}
+
+priv fn chrome_rail_button(s: Editor, mut v: ui.View<Action>, icon: str, label: str, active: bool, move action: Action) {
+    let pa = s.themes.active
+    let style = v.style(ui.Style { bg: .Some(color(if active { pa.selected } else { chrome_surface(pa) })), hover_bg: .Some(color(pa.hover)), radius: 5.0 })
+    v.row(icon, ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 38.0 }, style, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(move action)
+        v.describe_click_label(label)
+        v.describe_label(label)
+        serum_icon(mut v, "icon", icon, 20.0, if active { pa.accent } else { pa.muted })
+    }
+}
+
+priv fn chrome_rail(s: Editor, mut v: ui.View<Action>) {
+    let surface = v.style(ui.Style { bg: .Some(color(chrome_surface(s.themes.active))) })
+    v.col("activity", ui.Box { w: .Fixed { pt: 52.0 }, h: .Fill, gap: 7.0, style: surface, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        chrome_rail_button(s, mut v, "files", "Toggle explorer", s.show_explorer && !s.scm.open, .ToggleExplorer)
+        chrome_rail_button(s, mut v, "branch", "Source Control", s.show_explorer && s.scm.open, .Scm(.Refresh))
+        chrome_rail_button(s, mut v, "search", "Find a file", false, .Command(.Files))
+        chrome_rail_button(s, mut v, "run", "Review workspace run", false, .Run(.Review))
+        chrome_rail_button(s, mut v, "terminal", "Toggle terminal", s.terminal.open, .Terminal(.Toggle))
+        v.spacer("space", .Hug, .Fill)
+        chrome_rail_button(s, mut v, "gear", "Open settings", s.settings.open, .Settings(.Toggle))
+    }
+}
+
+priv fn chrome_breadcrumb(s: Editor, mut v: ui.View<Action>) {
+    if s.doc.path.is_empty() { return }
+    let pa = s.themes.active
+    let label = chrome_type(mut v, pa.muted, 13.0)
+    let base = v.style(ui.Style { bg: .Some(color(chrome_surface(pa))) })
+    let path = std.path.relative(s.root, s.doc.path)
+    v.row("breadcrumb", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, style: base, gap: 8.0, pad: ui.Insets.xy(13.0, 0.0) }) { mut v =>
+        serum_icon(mut v, "document", if s.doc.path.ends_with(".blood") { "drop" } else { "doc" }, 14.0, pa.accent)
+        v.text_box("path", path, .Fill, .Hug, label)
+    }
+}
+
+priv fn chrome_cursor(s: Editor) -> (u64, u64) {
+    if s.fields.is_empty() { return (0, 0) }
+    let row = std.num.min(s.active_line, s.fields.len() - 1)
+    let field = s.fields[row]
+    let byte = std.num.min(field.selection.caret, field.value.len())
+    let column: u64 = 1
+    for i in 0..byte {
+        let b = field.value.byte(i)
+        if b < 128 || b >= 192 { column += 1 }
+    }
+    (row + 1, column)
+}
+
+priv fn chrome_status(s: Editor, mut v: ui.View<Action>) {
+    let pa = s.themes.active
+    let wide = v.width() >= 860.0
+    let base = v.style(ui.Style { bg: .Some(color(pa.surface)) })
+    let label = chrome_type(mut v, pa.muted, 12.0)
+    let text = chrome_type(mut v, pa.text, 12.0)
+    v.row("footer", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, style: base, gap: 16.0,
+        pad: ui.Insets.xy(14.0, 0.0), align: .Center }) { mut v =>
+        if !s.branch.is_empty() && wide {
+            serum_icon(mut v, "branch-mark", "branch", 15.0, pa.accent)
+            v.text_box("branch", s.branch, .Fixed { pt: 92.0 }, .Hug, text)
+        }
+        let status = if !s.status.is_empty() { s.status.clone() } else if s.doc.dirty { "Unsaved changes" } else {
+            if s.doc.path.is_empty() { "" } else { tab_display_name(s.doc.path, 40) }
+        }
+        v.text_box("status", status, .Fill, .Hug, text)
+        v.describe_live_polite()
+        if !s.fields.is_empty() && !s.doc.path.is_empty() {
+            let (row, col) = chrome_cursor(s)
+            v.text_box("cursor", "Ln $row, Col $col", .Hug, .Hug, label)
+            if wide {
+                v.text_box("encoding", "UTF-8", .Hug, .Hug, label)
+                v.text_box("eol", if s.doc.eol == "\r\n" { "CRLF" } else { "LF" }, .Hug, .Hug, label)
+            }
+            v.text_box("language", if s.doc.path.ends_with(".blood") { "Blood" } else { "Text" }, .Hug, .Hug, text)
+        }
+    }
+}
+

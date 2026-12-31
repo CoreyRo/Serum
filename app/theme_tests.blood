@@ -1,0 +1,62 @@
+namespace serumapp
+
+priv fn theme_fixture_folders() needs { std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("LOCALAPPDATA", "C:/palette")
+    std.sys.Env.Test.set("XDG_DATA_HOME", "/palette")
+}
+
+test "Serum theme inherits installed colors and syntax by name and author across independent restarts" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        theme_fixture_folders()
+        let folder = serum_theme_folder(true)
+        std.sys.Fs.make_dir_all(folder)?
+        let file = std.path.join(folder, "serum-themes.json")
+        let original = "{\"theme\":\"Day\",\"author\":\"B\",\"saved\":[{\"name\":\"Day\",\"author\":\"A\",\"background\":\"#121212\",\"foreground\":\"#EEEEEE\",\"accent\":\"#FF0000\"},{\"name\":\"Day\",\"author\":\"B\",\"background\":\"#FEFEFE\",\"foreground\":\"#010203\",\"accent\":\"#003366\",\"sidebar\":\"#EEEEEE\",\"panel\":\"#EEEEF0\",\"syntax\":[\"\",\"#400011\",\"#202020\",\"#305522\",\"#AAAAAA\",\"\",\"#0000FF\"]}]}"
+        std.sys.Fs.write_atomic(file, original)?
+        let loaded = serum_themes()
+        assert loaded.follow && loaded.active.name == "Day" && loaded.active.author == "B"
+        assert loaded.choices.len() == 4 && loaded.active.rail == 0xeeeeee && loaded.active.surface == 0xeeeef0
+        assert loaded.active.text == 0x010203 && loaded.active.bg == 0xfefefe && loaded.active.accent == 0x003366
+        assert loaded.active.keyword == 0x400011 && loaded.active.function == 0x0000ff && loaded.active.string == 0x305522
+        assert loaded.active.comment == loaded.active.muted
+        assert serum_save_theme(.Some(loaded.choices[2].clone()))
+        let override = serum_themes()
+        assert !override.follow && override.active.author == "A" && override.active.bg == 0x121212
+        assert override.parent.author == "B" && std.sys.Fs.read_text(file)? == original
+        let saved = theme_read(false)
+        assert !saved.contains("background") && !saved.contains("syntax")
+        assert serum_save_theme(.None)
+        assert serum_themes().follow && serum_themes().active.author == "B"
+    }
+}
+
+test "Serum theme limits reads to the appearance export and falls back safely for missing or invalid selections" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        theme_fixture_folders()
+        let folder = serum_theme_folder(true)
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic(std.path.join(folder, "pulse-history.json"), "{\"appearance\":{\"theme\":\"One Dark Pro\",\"author\":\"binaryify\"}}")?
+        let defaults = serum_themes()
+        assert defaults.follow && defaults.active.name == "Blood" && defaults.active.bg == 0x0a0a0a
+        assert defaults.active.accent == 0xff4057 && defaults.choices.len() == 2
+        let sidecar = std.path.join(folder, "serum-themes.json")
+        std.sys.Fs.write_atomic(sidecar, "{\"theme\":\"One Dark Pro\",\"author\":\"binaryify\",\"saved\":[]}")?
+        assert serum_themes().active.bg == 0x282c34
+        assert serum_save_theme(.Some(SerumTheme { name: "Removed", author: "uninstalled" }))
+        assert serum_themes().follow && serum_themes().active.name == "One Dark Pro"
+        std.sys.Fs.write_atomic(sidecar, "{\"theme\":\"Corrupt\",\"author\":\"Theme\",\"saved\":[{\"name\":\"Corrupt\",\"author\":\"Theme\",\"background\":\"#ZZZZZZ\",\"foreground\":\"#000000\",\"accent\":\"#113355\"}]}")?
+        assert serum_themes().active.name == "Blood"
+        std.sys.Fs.write_atomic(sidecar, "{bad")?
+        assert serum_themes().active.name == "Blood"
+        assert !serum_save_theme(.Some(SerumTheme { name: "bad\nname" }))
+    }
+}
+
+test "Serum theme ignores relative profile locations and never uses a project preference file" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        for key in ["LOCALAPPDATA", "USERPROFILE", "HOME", "XDG_DATA_HOME"] { std.sys.Env.Test.set(key, "relative") }
+        assert serum_theme_folder(true).is_empty() && serum_theme_folder(false).is_empty()
+        assert !serum_save_theme(.Some(SerumTheme {}))
+        assert serum_themes().active.name == "Blood"
+    }
+}

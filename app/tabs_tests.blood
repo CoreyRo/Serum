@@ -1,0 +1,174 @@
+namespace serumapp
+
+test "Serum tabs preserve dirty text selection and page across other file opens" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/src/dir")?
+        let content = "αβ"
+        for _ in 0..105 { content.push("\r\nline") }
+        std.sys.Fs.write_atomic("/src/a.txt", content)?
+        std.sys.Fs.write_atomic("/src/b.txt", "other")?
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+        open_editor_path(mut s, "/src/a.txt")
+        let _ = change_span(mut s, 101, 0, 101, 0, "X")
+        s.fields[101].select(3, 1)
+        s.active_line = 101
+        s.page = 1
+        open_editor_path(mut s, "/src/b.txt")
+        assert !s.confirm && s.doc.path == "/src/b.txt" && !s.doc.dirty
+        assert s.page == 0 && s.active_line == 0
+        assert tab_dirty(s, "/src/a.txt")
+        open_editor_path(mut s, "/src/dir")
+        assert s.folder == "/src/dir" && s.doc.path == "/src/b.txt"
+        open_editor_path(mut s, "/src/missing.txt")
+        assert s.tabs.order.len() == 2 && s.doc.path == "/src/b.txt" && !s.status.is_empty()
+        open_editor_path(mut s, "/src/a.txt")
+        assert s.tabs.order == ["/src/a.txt", "/src/b.txt"] && s.page == 1 && s.active_line == 101
+        assert s.doc.lines[101] == "Xline" && s.doc.eol == "\r\n"
+        assert s.fields[101].selection.anchor == 3 && s.fields[101].selection.caret == 1
+        std.sys.Fs.write_atomic("/src/a.txt", "external")?
+        assert serum.save_document(s.root, mut s.doc).contains("changed on disk")
+        assert s.doc.dirty && std.sys.Fs.read_text("/src/a.txt")? == "external"
+    }
+}
+
+test "Serum tabs guard closing a dirty background file and preserve its neighbors" {
+    provide { std.sys.MemFs } {
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+        let cmds = ui.Cmds.new<Action>()
+        std.sys.Fs.make_dir_all("/src")?
+        for name in ["a", "b", "c"] {
+            std.sys.Fs.write_atomic("/src/$name", name)?
+            open_editor_path(mut s, "/src/$name")
+            let _ = change_span(mut s, 0, 0, 0, 0, "!")
+        }
+        editor_tab_action(mut s, .Close("/src/b"), mut cmds)
+        assert s.confirm && !s.tabs.quitting && s.doc.path == "/src/b"
+        assert tab_close_message(s).contains("b") && s.tabs.order.len() == 3
+        cancel_tab_close(mut s)
+        assert !s.confirm && tab_dirty(s, "/src/b") && s.doc.path == "/src/c"
+        editor_tab_action(mut s, .Close("/src/b"), mut cmds)
+        discard_editor_tab(mut s, mut cmds)
+        assert !s.confirm && s.tabs.order == ["/src/a", "/src/c"] && s.doc.path == "/src/c"
+        assert tab_dirty(s, "/src/a") && tab_dirty(s, "/src/c")
+        request_editor_exit(mut s, mut cmds)
+        assert s.confirm && s.tabs.quitting && s.tabs.closing == "/src/c"
+        discard_editor_tab(mut s, mut cmds)
+        assert s.confirm && s.tabs.quitting && s.tabs.closing == "/src/a"
+        cancel_tab_close(mut s)
+        assert !s.confirm && !s.tabs.quitting && s.doc.lines[0] == "!a"
+        assert std.sys.Fs.read_text("/src/a")? == "a"
+    }
+}
+
+test "Serum tabs close clean last file into empty editor and shorten Unicode labels safely" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/src")?
+        std.sys.Fs.write_atomic("/src/界界界.txt", "abc")?
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+        let cmds = ui.Cmds.new<Action>()
+        open_editor_path(mut s, "/src/界界界.txt")
+        assert tab_display_name(s.doc.path, 2) == "界界…"
+        editor_tab_action(mut s, .Close(s.doc.path.clone()), mut cmds)
+        assert !s.confirm && s.doc.path.is_empty() && s.tabs.order.is_empty() && s.fields.is_empty()
+    }
+}
+
+priv fn draw_tab_fixture(s: Editor, mut v: ui.View<Action>) {
+    let width = v.width()
+    v.col("workspace", ui.Box.fill()) { mut v => editor_tab_strip(s, mut v, width) }
+}
+
+priv fn handle_tab_fixture(mut s: Editor, move event: Action, move cmds: ui.Cmds<Action>) -> ui.Cmds<Action> {
+    if move event is .Tab(action) { editor_tab_action(mut s, move action, mut cmds) }
+    move cmds
+}
+
+test "Serum tabs overflow keeps every actual document reachable at narrow widths" {
+    provide { std.sys.MemFs } {
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+        std.sys.Fs.make_dir_all("/src")?
+        for name in ["a", "b", "c", "d", "e"] {
+            std.sys.Fs.write_atomic("/src/$name", name)?
+            open_editor_path(mut s, "/src/$name")
+        }
+        let scene = ui.Scene.open<Action>(128, 340.0, 100.0)
+        scene.prefer(.Instant)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, draw_tab_fixture)
+        let strip = ui.key("workspace").child("document-tabs")
+        let previous = strip.child("previous")
+        let next = strip.child("next")
+        assert scene.control(previous).is_some() && scene.control(next).is_none()
+        scene.input_with(mut s, .Activate { id: previous }, draw_tab_fixture, handle_tab_fixture)
+        assert s.doc.path == "/src/d"
+        scene.invalidate()
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, draw_tab_fixture)
+        assert scene.control(next).is_some()
+        scene.input_with(mut s, .Activate { id: next }, draw_tab_fixture, handle_tab_fixture)
+        assert s.doc.path == "/src/e"
+        scene.invalidate()
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, draw_tab_fixture)
+        let close = strip.child("tab-4").child("header").child("close")
+        scene.input_with(mut s, .Activate { id: close }, draw_tab_fixture, handle_tab_fixture)
+        assert s.tabs.order.len() == 4 && s.doc.path == "/src/d"
+    }
+}
+
+test "Serum tabs choose the existing dirty buffer for a native Windows case alias" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("serum-case-tabs")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = serum.project_path(temp.path())
+        let lower = serum.project_path(temp.join("note.txt")?)
+        let upper = serum.project_path(temp.join("NOTE.txt")?)
+        let other = serum.project_path(temp.join("other.txt")?)
+        std.sys.Fs.write_atomic(lower, "lower")?
+        std.sys.Fs.write_atomic(other, "other")?
+        let aliases = std.sys.Fs.exists(upper)?
+        if !aliases { std.sys.Fs.write_atomic(upper, "upper")? }
+        let s = Editor { root: root.clone(), folder: root.clone(), doc: serum.document("", "") }
+        open_editor_path(mut s, upper)
+        let _ = change_span(mut s, 0, 0, 0, 0, "draft ")
+        open_editor_path(mut s, other)
+        open_editor_path(mut s, lower)
+        if aliases && std.path.host_flavor() is .Windows {
+            assert s.tabs.order.len() == 2 && s.doc.path == upper && s.doc.dirty
+            assert s.doc.lines[0] == "draft lower" && s.fields[0].value == s.doc.lines[0]
+            open_editor_path(mut s, lower)
+            assert s.tabs.order.len() == 2 && s.doc.path == upper
+        } else {
+            assert s.tabs.order.len() == 3 && s.doc.path == lower && !s.doc.dirty
+            assert s.doc.lines[0] == "lower" && tab_dirty(s, upper)
+        }
+    }
+}
+
+test "Serum tabs center icons filenames and close controls between one point dividers" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/src")?
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+        for name in ["main.blood", "observations.blood"] {
+            std.sys.Fs.write_atomic("/src/$name", "ok")?
+            open_editor_path(mut s, "/src/$name")
+        }
+        let scene = ui.Scene.open<Action>(128, 620.0, 100.0)
+        scene.prefer(.Instant)
+        let win = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut win, ui.OutlineText {}, draw_tab_fixture)
+        let strip = ui.key("workspace").child("document-tabs")
+        for i in 0..2 {
+            let tab = strip.child("tab-$i")
+            let row = tab.child("header")
+            let .Some(icon) = scene.rect_of(row.child("file-type")) else { assert false; return }
+            let .Some(name) = scene.rect_of(row.child("select")) else { assert false; return }
+            let .Some(close) = scene.rect_of(row.child("close")) else { assert false; return }
+            let .Some(divider) = scene.rect_of(row.child("divider")) else { assert false; return }
+            let .Some(line) = scene.rect_of(tab.child("underline").child("line")) else { assert false; return }
+            assert name.y == close.y && name.h == close.h && divider.w == 1.0
+            let center = name.y + name.h/2.0
+            assert icon.y + icon.h/2.0 >= center-1.0 && icon.y + icon.h/2.0 <= center+1.0
+            assert icon.x + icon.w <= name.x && name.x + name.w <= close.x && close.x + close.w <= divider.x
+            assert line.h == (if i == 1 { 2.0 } else { 1.0 })
+        }
+    }
+}

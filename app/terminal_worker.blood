@@ -1,0 +1,108 @@
+namespace serumapp
+
+priv fn terminal_shell() -> str needs { std.sys.Env, std.sys.Fs } {
+    let win = std.path.host_flavor() is .Windows
+    let candidates: Vec<str> = []
+    if win {
+        let root = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
+        if !std.path.OsPath.from_str(root).is_absolute() { return "" }
+        candidates.push(std.path.join(root, "System32/cmd.exe").replace("/", "\\"))
+    } else { candidates = ["/bin/bash", "/bin/sh"] }
+    for path in candidates {
+        if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind == .File { return path.clone() }
+    }
+    ""
+}
+
+priv fn terminal_close_notice(id: u64, screen: str, status: str, replies: std.sync.Channel<TerminalNotice>) {
+    let notice = TerminalNotice { id, screen: screen.clone(), status: status.clone(), closed: true }
+    if replies.try_send(notice.clone()).is_ok() || replies.is_closed() { return }
+    let _ = replies.try_recv()
+    let _ = replies.try_send(move notice)
+}
+
+priv fn terminal_session(move child: pty.Pty, id: u64, command: bool, requests: std.sync.Channel<TerminalRequest>, replies: std.sync.Channel<TerminalNotice>)
+    needs { pty.PtySys, std.os.Libc } {
+    defer child.kill_and_close()
+    let term = vt.Terminal.with_config(vt.Config { size: vt.GridSize.new(12, 84), scrollback: .Lines(96) })
+    let buf = std.bytes.Bytes.new()
+    let dirty = true
+    let status = ""
+    while !requests.is_closed() && !replies.is_closed() {
+        if requests.try_recv() is .Ok(request) && request.id == id {
+            if request.op is .Stop { status = if command { "Command stopped." } else { "Shell stopped." }; break }
+            if request.op is .Clear {
+                term.feed_str("\x1b[2J\x1b[H")
+                term.clear_scrollback()
+                dirty = true
+            }
+            if !command && request.op is .Line(line) {
+                let ending = if std.path.host_flavor() is .Windows { "\r\n" } else { "\n" }
+                if (try child.write_all(std.bytes.of_str("${line}${ending}"))).is_err() { status = "Shell input closed."; break }
+            }
+            if request.op is .Interrupt && (try child.write_all(b"\x03")).is_err() { status = "Could not interrupt the shell."; break }
+        }
+        if dirty && replies.len() == 0 {
+            dirty = replies.try_send(TerminalNotice { id, screen: std.text.trim_end(term.format_plain(96)) }).is_err()
+        }
+        buf.clear()
+        let count = child.read_within(mut buf, std.time.millis(25)) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind == .TimedOut { continue }
+                status = "Could not read the shell."
+                break
+            }
+        }
+        if count == 0 {
+            let label = if command { "Command" } else { "Shell" }
+            status = if child.try_wait() is .Some(.Exited(code)) { "$label exited with code $code." } else { "$label exited." }
+            break
+        }
+        term.feed(buf.view_of())
+        let events: Vec<vt.Event> = []
+        term.drain_events(mut events)
+        for event in events {
+            if event is .Reply(bytes) && (try child.write_all(bytes.view_of())).is_err() { status = "Shell input closed."; break }
+        }
+        if !status.is_empty() { break }
+        dirty = true
+    }
+    if !replies.is_closed() { terminal_close_notice(id, std.text.trim_end(term.format_plain(96)), status, replies) }
+}
+
+priv fn terminal_worker(requests: std.sync.Channel<TerminalRequest>, replies: std.sync.Channel<TerminalNotice>)
+    needs { std.sys.Fs, std.sys.Env, pty.PtySys, std.os.Libc } {
+    while !requests.is_closed() && !replies.is_closed() {
+        let .Ok(request) = try requests.recv() else { return }
+        let folder = match request.op { .Start(path) => path.clone(), .Run(path, _, _) => path.clone(), _ => continue }
+        if !serum.project_allowed(folder, folder, true) {
+            terminal_close_notice(request.id, "", "The project folder is unavailable.", replies)
+            continue
+        }
+        let program = ""
+        let args: Vec<str> = []
+        let options = pty.SpawnOptions { cwd: folder.clone(), size: pty.WinSize.new(12, 84) }
+        let command = request.op is .Run(_, _, _)
+        if request.op is .Run(_, compiler, verb) {
+            if !run_manifest(folder) || !run_allowed_verb(verb) || !run_compiler_allowed(folder, compiler) {
+                terminal_close_notice(request.id, "", "The reviewed Blood command is unavailable.", replies)
+                continue
+            }
+            program = compiler.clone()
+            args = [verb.clone()]
+        } else {
+            program = terminal_shell()
+            if program.is_empty() { terminal_close_notice(request.id, "", "System shell unavailable.", replies); continue }
+            if std.path.host_flavor() is .Windows { args = ["/d", "/q"] }
+            else {
+                args = if program == "/bin/bash" { ["--noprofile", "--norc", "-i"] } else { ["-i"] }
+                options.env = .Overlay { set: [("TERM", "xterm-256color"), ("ENV", ""), ("PROMPT_COMMAND", "")] }
+            }
+        }
+        let .Ok(child) = try pty.Pty.spawn(program, args, options) else {
+            terminal_close_notice(request.id, "", if command { "Could not start Blood." } else { "Could not start the project shell." }, replies)
+            continue
+        }
+        terminal_session(move child, request.id, command, requests, replies)
+    }
+}

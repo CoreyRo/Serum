@@ -1,0 +1,150 @@
+namespace serumapp
+
+priv enum FileAction { New, Folder, Input(str), Accept, Cancel }
+
+priv struct FileState {
+    open: bool = false
+    folder: bool = false
+    base: str = ""
+    value: str = ""
+    issue: str = ""
+}
+
+// A filename is a single component, even when pasted from another platform.
+priv fn dialog_filename(name: str, windows: bool) -> bool {
+    if !serum.project_component(name, windows) || name.contains("\\") || name.trim().is_empty() { return false }
+    if !windows { return name.len() <= 255 }
+    let units: u64 = 0
+    for c in name.chars() {
+        if c == 34 || c == 42 || c == 60 || c == 62 || c == 63 || c == 124 { return false }
+        units = units + if c > 65535 { 2 } else { 1 }
+        if units > 255 { return false }
+    }
+    let stem = std.text.ascii_lower_str(name.split(".")[0].trim())
+    for device in ["con", "prn", "aux", "nul", "conin$", "conout$"] {
+        if stem == device { return false }
+    }
+    if stem.starts_with("com") || stem.starts_with("lpt") {
+        for number in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³"] {
+            if stem[3..stem.len()] == number { return false }
+        }
+    }
+    true
+}
+
+priv fn dialog_create(mut s: Editor) needs { std.sys.Fs } {
+    let name = s.file.value
+    if !dialog_filename(name, std.path.host_flavor() is .Windows) {
+        s.file.issue = "Enter a valid filename without a folder path."
+        return
+    }
+    let folder = s.file.base.clone()
+    if !serum.project_allowed(s.root, folder, true) {
+        s.file.issue = "Choose an accessible folder inside this project."
+        return
+    }
+    let path = serum.project_path(std.path.join(folder, name))
+    if tab_index(s, path).is_some() {
+        s.file.issue = "This file is already open. Choose another name."
+        return
+    }
+    if s.tabs.order.len() >= DOCUMENT_TAB_LIMIT { s.file.issue = DOCUMENT_TAB_LIMIT_MESSAGE; return }
+    let .Ok(fd) = try std.sys.Fs.open(path, .CreateNew) else {
+        s.file.issue = "This name is taken or the folder is read-only. Choose another name or folder."
+        return
+    }
+    s.file = FileState {}
+    let closed = try std.sys.Fs.close(move fd)
+    browse(mut s, folder)
+    if closed.is_err() { s.status = "The file was created, but closing it failed. Check the file before editing."; return }
+    open_editor_path(mut s, path)
+}
+
+priv fn dialog_folder(mut s: Editor) needs { std.sys.Fs } {
+    let input = s.file.value
+    if input.trim().is_empty() || input.contains("\u{0}") || input.contains("\n") || input.contains("\r") {
+        s.file.issue = "Enter the path to a local folder."
+        return
+    }
+    let target = serum.project_path(launch_path(std.path.host_flavor(), s.file.base, input))
+    if !serum.project_allowed(target, target, true) || (try std.sys.Fs.list(target)).is_err() {
+        s.file.issue = "Choose a readable local folder without symbolic links."
+        return
+    }
+    if target != s.root {
+        let dirty = s.doc.dirty
+        for path in s.tabs.order {
+            if tab_dirty(s, path) { dirty = true; break }
+        }
+        if dirty { s.file.issue = "Save or close unsaved tabs before opening another folder."; return }
+        if s.terminal.active { s.file.issue = "Stop the project shell before opening another folder."; return }
+        s.run = RunState { generation: s.run.generation }
+        s.terminal = TerminalState { id: s.terminal.id }
+        s.tabs = EditorTabs {}
+        s.doc = serum.document("", "")
+        s.scm = scm_new()
+        s.merge_history = MergeHistory {}
+        s.source_epoch += 1
+        merge_rescan(mut s)
+        s.fields.clear()
+        s.page = 0
+        s.active_line = 0
+        s.root = target.clone()
+        s.branch = chrome_branch(s.root)
+        s.explorer = ExplorerState {}
+        s.status = ""
+    }
+    browse(mut s, target)
+    s.file = FileState {}
+}
+
+priv fn file_update(mut s: Editor, move action: FileAction, mut cmds: ui.Cmds<Action>) needs { std.sys.Fs } {
+    if s.confirm { return }
+    if action is .New || action is .Folder {
+        s.file = FileState { open: true, folder: action is .Folder, base: s.folder.clone() }
+        s.theme_open = false
+        s.settings.open = false
+        s.run.open = false
+        s.commands = CommandState {}
+        s.menu = SerumMenu {}
+        cmds.focus(ui.key("serum").child("desktop").child("file-dialog").child("actions").child("path"))
+        return
+    }
+    if !s.file.open { return }
+    match move action {
+        .New | .Folder => return
+        .Input(value) => { s.file.value = move value; s.file.issue = "" }
+        .Cancel => s.file = FileState {}
+        .Accept => {
+            if s.file.folder { dialog_folder(mut s) } else { dialog_create(mut s) }
+        }
+    }
+}
+
+priv fn file_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
+    let panel = v.style(ui.Style { bg: .Some(color(pa.surface)), radius: 6.0 })
+    let label = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, 18) })
+    let note = v.style(ui.Style { color: .Some(color(if s.file.issue.is_empty() { pa.muted } else { pa.warning })),
+        font: ui.Font.sized(13.0, 18) })
+    let control = v.style(ui.Style { bg: .Some(color(pa.control)), color: .Some(color(pa.text)), caret_ink: .Some(color(pa.accent)), hover_bg: .Some(color(pa.hover)),
+        radius: 5.0, pad: ui.Insets.xy(9.0, 5.0), font: ui.Font.sized(14.0, 18) })
+    let primary = v.style(ui.Style { bg: .Some(color(pa.accent)), color: .Some(color(pa.on_accent)), radius: 5.0,
+        pad: ui.Insets.xy(12.0, 5.0), font: ui.Font.sized(14.0, 18) })
+    let title = if s.file.folder { "Open Folder" } else { "New File" }
+    let hint = if s.file.folder { "Folder path" } else { "File name" }
+    let base = if s.file.folder { "Relative paths start in ${s.file.base}" } else { "Create in ${s.file.base}" }
+    v.col("file-dialog", ui.Box { style: panel, w: .Fill, pad: ui.Insets.all(12.0), gap: 6.0 }) { mut v =>
+        v.text_box("title", title, .Fill, .Hug, label)
+        v.row("actions", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            let height = ui.Sizing.Fixed { pt: 32.0 }
+            v.field("path", hint, s.file.value, ui.FieldSpec { style: control, h: height },
+                { move value => Action.File(.Input(move value)) })
+            v.describe_label(hint)
+            v.on_key(.Enter, ui.Mods {}, .File(.Accept))
+            v.on_key(.Escape, ui.Mods {}, .File(.Cancel))
+            v.button_box("accept", if s.file.folder { "Open" } else { "Create" }, .Hug, height, primary, .File(.Accept))
+            v.button_box("cancel", "Cancel", .Hug, height, control, .File(.Cancel))
+        }
+        v.text_box("hint", if s.file.issue.is_empty() { base } else { s.file.issue.clone() }, .Fill, .Hug, note)
+    }
+}

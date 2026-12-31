@@ -1,0 +1,219 @@
+namespace serumapp
+
+priv fn source_container(s: Editor) -> str {
+    if s.source_epoch == 0 { "source-${s.doc.path}" } else { "source-${s.doc.path}-${s.source_epoch}" }
+}
+
+priv fn source_scope(s: Editor) -> ui.Id {
+    ui.key("serum").child("desktop").child("panes").child("source").child(source_container(s)).child("editor")
+}
+
+priv fn source_sync(mut s: Editor, mut runner: ui.app.Runner<Window, Action>) -> bool {
+    let .Some(index) = runner.find_slot(.Main) else { return false }
+    let .Some(slot) = runner.take_slot(index) else { return false }
+    defer runner.restore_slot(index, move slot)
+    source_selection(mut s, slot.session.scene)
+}
+
+// Only adopt native offsets from the exact field revision drawn for this tab.
+// During a split, join or paste, the previous native frame may still be visible.
+priv fn source_selection(mut s: Editor, scene: ui.Scene<Action>) -> bool {
+    let focus = scene.focused()
+    let .Some(route) = scene.field_route(focus) else { return false }
+    let page = source_scope(s).child("page-${s.page}")
+    let first = s.page * 100
+    let end = std.num.min(first + 100, s.fields.len())
+    for i in first..end {
+        if page.child("row-$i").child("code") != focus { continue }
+        if s.fields[i].rev != route.text_rev { return false }
+        let current = s.fields[i].selection
+        let .Some(declared) = scene.eph.declared_selection else { return false }
+        if declared.owner != route.target.owner || declared.text_rev != route.text_rev ||
+            declared.anchor != current.anchor || declared.caret != current.caret { return false }
+        let (anchor, caret) = if scene.eph.selection is .Some(range) && range.field == focus {
+            (range.anchor.to_u64(), range.head.to_u64())
+        } else if scene.eph.caret is .Some(cursor) && cursor.field == focus {
+            (cursor.at.to_u64(), cursor.at.to_u64())
+        } else { return false }
+        if s.active_line == i && current.anchor == anchor && current.caret == caret { return false }
+        s.active_line = i
+        s.fields[i].selection.anchor = anchor
+        s.fields[i].selection.caret = caret
+        return true
+    }
+    false
+}
+
+priv fn source_keys(i: u64, count: u64, line: ui.TextField, parent: ui.Id, mut v: ui.View<Action>) {
+    v.on_key(.Char { ch: 115 }, ui.Mods { cmd: true }, .Save)
+    // Let the native IME commit or cancel marked text before taking navigation.
+    if !line.marked_line.is_empty() { return }
+    v.on_key(.Enter, ui.Mods {}, .Split(i, parent))
+    if i > 0 {
+        v.on_key(.Up, ui.Mods {}, .Jump(i-1, parent))
+        if line.selection.anchor == 0 && line.selection.caret == 0 { v.on_key(.Backspace, ui.Mods {}, .Join(i, parent)) }
+    }
+    if i+1 < count { v.on_key(.Down, ui.Mods {}, .Jump(i+1, parent)) }
+    v.on_key(.PageUp, ui.Mods {}, .Jump(i-std.num.min(i, 100), parent))
+    v.on_key(.PageDown, ui.Mods {}, .Jump(std.num.min(i+100, count-1), parent))
+}
+
+priv fn source_minimap(pa: SerumTheme, s: Editor, parent: ui.Id, mut v: ui.View<Action>) {
+    let count = s.fields.len()
+    let rows = std.num.min(count, 108)
+    let rules = source_syntax(s.doc.path)
+    let rail = v.style(ui.Style { bg: .Some(color(pa.rail)), clip_children: true })
+    let selected = v.style(ui.Style { bg: .Some(color(pa.selected)) })
+    v.col("minimap", ui.Box { w: .Fixed { pt: 92.0 }, h: .Fill, style: rail }) { mut v =>
+        for n in 0..rows {
+            let i = n * count / rows
+            let end = (n+1) * count / rows
+            let line = s.fields[i].value
+            let limit = line.floor_char_boundary(std.num.min(88, line.len()))
+            let delimiter = ""
+            let spans = source_spans(line[0..limit], rules, mut delimiter)
+            let active = i <= s.active_line && s.active_line < end
+            let band = ui.Box { h: .Fixed { pt: 3.0 }, justify: .Center, style: if active { selected } else { rail } }
+            v.col("band-$i", band) { mut v =>
+                v.canvas("ink", ui.Size { w: 92.0, h: 2.0 }) { mut ctx, _ =>
+                    let x: f32 = 5.0
+                    for span in spans {
+                        let stroke = ui.canvas.StrokeStyle.plain(color(source_ink(pa, span.role)))
+                        let start = x
+                        for ch in line[span.start..span.end].chars() {
+                            if ch == ' ' || ch == '\t' {
+                                if x > start { ctx.line(ui.canvas.Pt.new(start, 1.0), ui.canvas.Pt.new(x, 1.0), stroke) }
+                                x += if ch == '\t' { 4.0 } else { 1.0 }
+                                start = x
+                            } else { x += 1.0 }
+                            if x >= 87.0 { break }
+                        }
+                        if x > start { ctx.line(ui.canvas.Pt.new(start, 1.0), ui.canvas.Pt.new(std.num.min(x, 87.0), 1.0), stroke) }
+                        if x >= 87.0 { break }
+                    }
+                }
+            }
+            v.on_click(.Jump(i, parent))
+            v.describe_click_label("Jump to line ${i+1}")
+        }
+    }
+}
+
+priv fn source_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
+    let p = s.settings.prefs
+    let size = p.font_size.to_f32()
+    let height = p.line_height.to_f32()
+    let font = ui.Font.sized(size, p.font)
+    let gutter: f32 = if p.line_numbers { 7.0 + size * 3.25 } else { 0.0 }
+    let inset = ui.Insets { left: gutter + 14.0, top: 2.0, bottom: 2.0, right: 4.0 }
+    let active = v.style(ui.Style { bg: .Some(color(serum_mix(pa.bg, pa.selected, 0.42))), clip_children: true })
+    let clipped = v.style(ui.Style { clip_children: true })
+    let rule = v.style(ui.Style { bg: .Some(color(chrome_edge(pa))) })
+    let plain = v.style(ui.Style { color: .Some(color(pa.text)), font })
+    let muted = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(13.0, 18) })
+    let button = v.style(ui.Style { color: .Some(color(pa.title)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
+        radius: 4.0, pad: ui.Insets.xy(8.0, 3.0), font: ui.Font.sized(13.0, 18) })
+    let numbers = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.aligned(size-2.0, p.font, .Right) })
+    let current_number = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.aligned(size-2.0, p.font, .Right) })
+    let native = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(color(pa.text)), caret_ink: .Some(color(pa.title)), font, pad: inset })
+    let inactive = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), caret_ink: .Some(color(pa.title)), font, pad: inset })
+    let styles: Map<u32, ui.StyleId> = Map.new()
+    for role in [SourceRole.Text, .Keyword, .TypeName, .Function, .Property, .Operator, .Number, .String, .Comment] {
+        let rgb = source_ink(pa, role)
+        if !styles.contains(rgb) { styles.insert(rgb, v.style(ui.Style { color: .Some(color(rgb)), font })) }
+    }
+    let (undo, redo) = merge_shortcuts(s)
+    let wide = v.width() >= 1000.0
+    v.row("editor", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if s.fields.is_empty() {
+            v.text_box("empty", "Select a text file to start editing.", .Fill, .Hug, muted)
+            return
+        }
+        if undo { v.key(.Char { ch: 122 }, ui.Mods { cmd: true }, .Merge(.Undo(s.merge.generation))) }
+        if redo { v.key(.Char { ch: 122 }, ui.Mods { cmd: true, shift: true }, .Merge(.Redo(s.merge.generation))) }
+        let parent = v.scope_id()
+        let first = s.page * 100
+        let end = std.num.min(first + 100, s.fields.len())
+        let tokens = source_page(s, first, end)
+        v.scroll("page-${s.page}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.fields.len() > 100 {
+                v.row("pages", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+                    if first > 0 { v.button_box("prev", "Previous", .Hug, .Hug, button, .Jump(first-100, parent)) }
+                    v.text_box("range", "Lines ${first+1}–$end", .Hug, .Hug, muted)
+                    if end < s.fields.len() { v.button_box("next", "Next", .Hug, .Hug, button, .Jump(end, parent)) }
+                }
+            }
+            let hi: u64 = 0
+            while hi < s.merge.plan.hunks.len() && s.merge.plan.hunks[hi].end_line < first { hi += 1 }
+            if !s.merge.open && !s.merge.plan.valid {
+                v.button_box("merge-invalid", "Inspect conflict markers", .Hug, .Hug, button, .Merge(.Open(s.merge.generation, 0, false)))
+            }
+            for i in first..end {
+                while hi < s.merge.plan.hunks.len() && s.merge.plan.hunks[hi].end_line < i { hi += 1 }
+                let line = s.fields[i]
+                let current = i == s.active_line
+                let direct = current || !line.marked_line.is_empty() || line.value.is_empty()
+                let band = ui.Box { h: .Fixed { pt: height }, w: .Fill, style: if current { active } else { clipped } }
+                if !s.merge.open && hi < s.merge.plan.hunks.len() {
+                    let h = s.merge.plan.hunks[hi]
+                    if i == h.start_line { merge_inline(s, hi, h.start, button, mut v) }
+                    if i >= h.start_line && i <= h.end_line {
+                        let tint: u32 = if h.has_base && i >= h.base_line && i < h.divider_line { pa.warning } else if i < h.divider_line { 0x3888db } else { 0x359864 }
+                        band.style = v.style(ui.Style { bg: .Some(color(serum_mix(pa.bg, tint, 0.22))), clip_children: true })
+                    }
+                }
+                // Keep code directly under row-$i so focus survives every redraw.
+                // The native field owns hit testing, selection, IME and long-line scrolling.
+                v.stack("row-$i", band) { mut v =>
+                    v.row("paint", ui.Box { h: .Fill, align: .Center, gap: 0.0 }) { mut v =>
+                        if p.line_numbers {
+                            v.text_box("number", "${i+1}", .Fixed { pt: gutter-7.0 }, .Hug, if current { current_number } else { numbers })
+                            v.spacer("gap", .Fixed { pt: 6.0 }, .Fill)
+                            v.spacer_styled("gutter-rule", .Fixed { pt: 1.0 }, .Fill, rule)
+                        }
+                        if !direct {
+                            v.row("tokens", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 2.0) }) { mut v =>
+                                for span in tokens[i-first] {
+                                    let style = styles.lookup(source_ink(pa, span.role)) ?? plain
+                                    // Fixed glyph advances keep narrow windows from ellipsizing
+                                    // every long identifier. The row clips once at the pane edge.
+                                    let token = line.value[span.start..span.end]
+                                    let width = v.measure_text(token, font)
+                                    v.text_box("token-${span.start}", token, .Fixed { pt: width }, .Hug, style)
+                                }
+                            }
+                        }
+                    }
+                    v.text_field("code", "", line, ui.FieldSpec { style: if direct { native } else { inactive }, h: .Fixed { pt: height } },
+                        { move change => Action.Change(i, move change, parent) })
+                    v.describe_label("Line ${i+1}")
+                    source_keys(i, s.fields.len(), line, parent, mut v)
+                    if line.marked_line.is_empty() {
+                        if undo { v.on_key(.Char { ch: 122 }, ui.Mods { cmd: true }, .Merge(.Undo(s.merge.generation))) }
+                        if redo { v.on_key(.Char { ch: 122 }, ui.Mods { cmd: true, shift: true }, .Merge(.Redo(s.merge.generation))) }
+                    }
+                }
+            }
+        }
+        if wide {
+            v.spacer_styled("minimap-rule", .Fixed { pt: 1.0 }, .Fill, rule)
+            source_minimap(pa, s, parent, mut v)
+        }
+    }
+}
+
+
+priv fn merge_inline(s: Editor, i: u64, start: u64, button: ui.StyleId, mut v: ui.View<Action>) {
+    let g = s.merge.generation
+    v.col("conflict-$i", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(6.0, 3.0) }) { mut v =>
+        v.row("choices", ui.Box { gap: 4.0 }) { mut v =>
+            v.button_box("current", "Current", .Hug, .Hug, button, .Merge(.Inline(g, start, "current")))
+            v.button_box("incoming", "Incoming", .Hug, .Hug, button, .Merge(.Inline(g, start, "incoming")))
+            v.button_box("both", "Both", .Hug, .Hug, button, .Merge(.Inline(g, start, "both")))
+        }
+        v.row("review", ui.Box { gap: 4.0 }) { mut v =>
+            v.button_box("compare", "Compare", .Hug, .Hug, button, .Merge(.Open(g, i, true)))
+            v.button_box("resolve", "Resolve in Merge Editor", .Hug, .Hug, button, .Merge(.Open(g, i, false)))
+        }
+    }
+}

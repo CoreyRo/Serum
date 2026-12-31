@@ -1,0 +1,92 @@
+namespace serumapp
+
+priv struct ExplorerEntry { file: serum.ProjectFile, depth: u64, open: bool = false }
+
+priv struct ExplorerState {
+    project: str = ""
+    rows: Vec<ExplorerEntry> = []
+    expanded: Vec<str> = []
+    collapsed: bool = false
+    outline_closed: bool = false
+    options: bool = false
+}
+
+priv enum ExplorerAction { Toggle(str), Outline, Options, Collapse, Refresh }
+
+priv fn explorer_width(viewport: f32) -> f32 {
+    if viewport >= 1200.0 { 273.0 } else if viewport >= 850.0 { 220.0 } else { 186.0 }
+}
+
+priv fn explorer_expanded(paths: Vec<str>, path: str) -> bool {
+    for item in paths { if item == path { return true } }
+    false
+}
+
+// Only enumerate opened directories on navigation or refresh. The view never
+// touches the filesystem, and collapsing a branch keeps its child selections.
+priv fn explorer_sync(mut s: Editor) needs { std.sys.Fs } {
+    if s.root != s.explorer.project {
+        s.explorer = ExplorerState { project: s.root.clone() }
+    }
+    s.explorer.rows.clear()
+    if s.root.is_empty() { return }
+    let root = serum.ProjectFile { name: std.path.file_name(s.root) ?? s.root.clone(), path: s.root.clone(), dir: true }
+    let stack: Vec<ExplorerEntry> = [ExplorerEntry { file: move root, depth: 0 }]
+    while !stack.is_empty() {
+        let .Ok(row) = try stack.pop() else { break }
+        if row.file.dir {
+            if row.depth > 0 && !explorer_expanded(s.explorer.expanded, row.file.path) &&
+                (row.file.path == s.folder || std.path.is_under_in(std.path.host_flavor(), s.folder, row.file.path)) {
+                s.explorer.expanded.push(row.file.path.clone())
+            }
+            row.open = if row.depth == 0 { !s.explorer.collapsed } else { explorer_expanded(s.explorer.expanded, row.file.path) }
+            if row.open {
+                let entries = if row.file.path == s.folder { s.files.clone() } else { serum.project_list(s.root, row.file.path) }
+                let i = entries.len()
+                while i > 0 {
+                    i -= 1
+                    stack.push(ExplorerEntry { file: entries[i].clone(), depth: row.depth + 1 })
+                }
+            }
+        }
+        s.explorer.rows.push(move row)
+    }
+}
+
+priv fn explorer_update(mut s: Editor, move action: ExplorerAction) needs { std.sys.Fs } {
+    match move action {
+        .Outline => { s.explorer.outline_closed = !s.explorer.outline_closed; return }
+        .Options => { s.explorer.options = !s.explorer.options; return }
+        .Refresh => ()
+        .Collapse => {
+            s.explorer.expanded.clear()
+            s.explorer.collapsed = false
+            s.folder = s.root.clone()
+        }
+        .Toggle(path) => {
+            if !serum.project_allowed(s.root, path, true) { return }
+            let visible = for entry in s.explorer.rows {
+                if entry.file.dir && entry.file.path == path { break true }
+            } else { false }
+            if !visible { return }
+            if path == s.root {
+                s.explorer.collapsed = !s.explorer.collapsed
+                s.folder = s.root.clone()
+            } else if explorer_expanded(s.explorer.expanded, path) {
+                for i in 0..s.explorer.expanded.len() {
+                    if s.explorer.expanded[i] == path {
+                        let _ = s.explorer.expanded.remove(i) ?? ""
+                        break
+                    }
+                }
+                s.folder = serum.project_path(std.path.parent(path) ?? s.root.clone())
+            } else {
+                s.explorer.expanded.push(path.clone())
+                s.folder = path.clone()
+            }
+        }
+    }
+    s.explorer.options = false
+    let folder = s.folder.clone()
+    browse(mut s, folder)
+}

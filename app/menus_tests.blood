@@ -1,0 +1,121 @@
+namespace serumapp
+
+priv fn menu_test_editor() -> Editor {
+    Editor { root: "", folder: "", doc: serum.document("sample.txt", "first\r\nαβ"),
+        fields: [ui.TextField { value: "first" }, ui.TextField { value: "αβ" }], active_line: 1 }
+}
+
+test "Serum menus navigate preferences and skip unavailable commands" {
+    let s = menu_test_editor()
+    let cmds = ui.Cmds.new<Action>()
+    menu_update(mut s, .Open("File"), mut cmds)
+    let file = menu_rows("File")
+    assert file[s.menu.selected] == "New File"
+    let next = menu_step(s, file, s.menu.selected, false)
+    assert file[next] == "Open File…"
+    menu_update(mut s, .Execute("Save"), mut cmds)
+    assert cmds.is_empty() && s.menu.top == "File"
+    menu_update(mut s, .Execute("Preferences"), mut cmds)
+    assert s.menu.preferences && menu_rows("Preferences")[s.menu.selected] == "Settings…"
+    menu_update(mut s, .Back, mut cmds)
+    assert !s.menu.preferences && file[s.menu.selected] == "Preferences"
+    menu_update(mut s, .Back, mut cmds)
+    assert s.menu.top.is_empty()
+}
+
+test "Serum menus preserve Unicode selections and duplicate the active CRLF line" {
+    let s = menu_test_editor()
+    let cmds = ui.Cmds.new<Action>()
+    menu_update(mut s, .Execute("Select Line"), mut cmds)
+    assert s.fields[1].selected() == "αβ"
+    menu_update(mut s, .Execute("Collapse Selection"), mut cmds)
+    assert s.fields[1].selected().is_empty()
+    menu_update(mut s, .Execute("Duplicate Line"), mut cmds)
+    assert s.doc.dirty && s.fields.len() == 3
+    assert serum.document_text(s.doc) == "first\r\nαβ\r\nαβ"
+    assert menu_available(s, "Save")
+    s.confirm = true
+    menu_update(mut s, .Execute("Duplicate Line"), mut cmds)
+    assert s.fields.len() == 3
+}
+
+priv fn menu_test_draw(s: Editor, mut v: ui.View<Action>) {
+    v.stack("app", ui.Box.fill()) { mut v => menu_overlay(s, mut v) }
+}
+
+test "Serum menus present the Preferences flyout inside narrow and wide windows" {
+    let s = menu_test_editor()
+    s.menu = SerumMenu { top: "File", preferences: true }
+    for width in [400.0f32, 1120.0] {
+        let scene = ui.Scene.open<Action>(512, width, 320.0)
+        scene.prefer(.Instant)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, menu_test_draw)
+        let root = ui.key("app").child("serum-menu-overlay")
+        let sub = root.child("pos-Preferences").child("Preferences")
+        let .Some(rect) = scene.rect_of(sub) else { assert false; return }
+        assert rect.x >= 0.0 && rect.x + rect.w <= width && rect.y + rect.h <= 320.0
+        let themes = sub.child("row-4").child("item")
+        let .Some(item) = scene.rect_of(themes) else { assert false; return }
+        let .Some(action) = scene.control(themes) else { assert false; return }
+        assert scene.pick(.Control, item.x+10.0, item.y+item.h/2.0) == .Some(action)
+        assert scene.control(sub.child("row-2").child("item")).is_none()
+        let parent = root.child("pos-File").child("File")
+        assert scene.rect_of(parent).is_some() == (width > 540.0)
+    }
+}
+
+test "Serum menus clipboard refuses stale selections and preserves multi-line paste" {
+    let s = menu_test_editor()
+    s.fields[1].select(0, 2)
+    let cmds = ui.Cmds.new<Action>()
+    menu_update(mut s, .Execute("Copy"), mut cmds)
+    let .Some(request) = s.menu.clipboard else { assert false; return }
+    assert menu_clipboard_current(s, request) && request.operation == "Copy"
+    s.fields[1].select(0, 0)
+    assert !menu_insert(mut s, request, "discard")
+    assert !s.doc.dirty
+    s.fields[1].select(0, 2)
+    assert menu_insert(mut s, request, "Hello\n")
+    assert serum.document_text(s.doc) == "first\r\nHello\r\nβ"
+    assert s.active_line == 2 && s.fields[2].selection.caret == 0
+}
+
+test "Serum menus keep the workspace visible behind the dismiss target" {
+    let s = menu_test_editor()
+    s.menu = SerumMenu { top: "File" }
+    let scene = ui.Scene.open<Action>(512, 1120.0, 650.0)
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, menu_test_draw)
+    let frames = ui.engine.FrameBuffers.new()
+    ui.engine.encode_gpu(scene.slab.v.decl, scene.slab.shown, .Dark, mut frames)
+    assert !frames.quads.is_empty()
+    let panel_id = ui.key("app").child("serum-menu-overlay").child("pos-File").child("File")
+    let .Some(panel) = scene.rect_of(panel_id) else { assert false; return }
+    let outlined = false
+    for q in frames.quads {
+        let box = std.simd.f32x4.to_array(q.rect)
+        if box[0] == panel.x && box[1] == panel.y && box[2] == panel.w && box[3] == panel.h {
+            let edge = std.simd.f16x4.to_array(q.border)
+            if edge[0].to_f32() == 1.0 { outlined = true }
+        }
+        if box[2] >= 1120.0 && box[3] >= 650.0 {
+            let ink = std.simd.f16x4.to_array(q.fill)
+            assert ink[3].to_f32() == 0.0
+        }
+    }
+    assert outlined
+    let .Some(rule) = scene.rect_of(panel_id.child("gap-2").child("rule")) else { assert false; return }
+    assert rule.h == 1.0 && rule.w > panel.w / 2.0
+    let first = panel_id.child("row-0")
+    let .Some(row) = scene.rect_of(first.child("item")) else { assert false; return }
+    let .Some(icon) = scene.rect_of(first.child("hint").child("icon")) else { assert false; return }
+    let .Some(keys) = scene.rect_of(first.child("hint").child("shortcut")) else { assert false; return }
+    assert std.f32.abs(icon.y + icon.h / 2.0 - row.y - row.h / 2.0) <= 1.0
+    assert std.f32.abs(keys.y + keys.h / 2.0 - row.y - row.h / 2.0) <= 1.0
+    assert keys.x > icon.x + icon.w && keys.x + keys.w <= row.x + row.w
+    let key = ui.key("app").child("serum-menu-overlay").child("dismiss")
+    let .Some(dismiss) = scene.control(key) else { assert false; return }
+    assert scene.pick(.Control, 1080.0, 620.0) == .Some(dismiss)
+}

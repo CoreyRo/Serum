@@ -1,0 +1,54 @@
+# Blood compiler stores and dependency caches
+.blood/
+.blood-cache/
+blood-cache/
+.blood-db/
+
+# Compilers, generated executables and packaging output
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.obj
+*.o
+*.so
+*.dylib
+/serum
+/dist/
+/build/
+/target/
+Aorta-windows-x64.zip
+
+# Self-hosted runner workspace, diagnostics and identity
+actions-runner/
+_work/
+_diag/
+_actions/
+_tool/
+.runner
+.credentials*
+.runner_migrated
+.service
+.path
+.env
+.env.*
+!.env.example
+
+# Local editor state, profiles and credentials
+.serum/
+.pulse/
+.ssh/
+.gh/
+.vscode/settings.json
+*.local.json
+*.user
+*.log
+*.pfx
+*.p12
+*.key
+*.pem
+*.snk
+pulse-history.json
+harnesses.json
+editor-drafts.json*

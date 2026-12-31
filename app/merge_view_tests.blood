@@ -1,0 +1,35 @@
+namespace serumapp
+
+test "merge comparison aligns common suffixes, missing rows and empty sides" {
+    assert merge_line_index(0, 2, 3, 1, 7) == .Some(7)
+    assert merge_line_index(1, 2, 3, 1, 7).is_none()
+    assert merge_line_index(2, 2, 3, 1, 7) == .Some(8)
+    assert merge_line_index(0, 0, 3, 0, 7).is_none()
+    assert merge_line_index(3, 3, 3, 1, 7).is_none()
+}
+
+test "merge comparison keeps both sides aligned and the editable Result below at both widths" {
+    let s = source_fixture("/project/demo.blood", "<<<<<<< local\nlet x = 1\nshared\n=======\nlet x = 2\nnew line\nshared\n>>>>>>> incoming\n")
+    s.show_explorer = false
+    merge_open(mut s, 0, false)
+    let base = ui.key("serum").child("desktop").child("panes").child("source").child(source_container(s))
+    for width in [480.0f32, 1080.0] {
+        let frame = ui.Scene.open<Action>(4096, width, 720.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = frame.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+        let row = base.child("compare-0-0").child("row-2")
+        let .Some(left) = frame.rect_of(row.child("incoming")) else { assert false; return }
+        let .Some(right) = frame.rect_of(row.child("current")) else { assert false; return }
+        assert left.y == right.y && left.h == right.h && left.x + left.w <= right.x
+        assert right.x + right.w <= width + 1.0
+        let .Some(result) = frame.rect_of(source_scope(s).child("page-0").child("row-0").child("code")) else { assert false; return }
+        assert result.y >= left.y + left.h && result.w > 0.0
+        assert frame.control(base.child("result-tools").child("finish")).is_none()
+    }
+    merge_take(mut s, 0, "incoming", true)
+    let done = ui.Scene.open<Action>(4096, 680.0, 600.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = done.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+    let host = ui.key("serum").child("desktop").child("panes").child("source").child(source_container(s))
+    assert done.control(host.child("result-tools").child("finish")).is_some()
+}

@@ -1,0 +1,52 @@
+namespace serumapp
+
+test "Serum SCM groups index stages and keeps literal paths" {
+    let state = scm_records("/repo", "100644 a 1\ta path\u{0}100755 b 2\ta path\u{0}100644 c 3\ta path\u{0}100644 d 2\tb\tfile\n\u{0}120000 e 3\tb\tfile\n\u{0}160000 f 2\tsubmodule\u{0}")
+    assert state.entries.len() == 3
+    assert state.entries[0].path == "a path" && state.entries[0].regular
+    assert state.entries[1].path == "b\tfile\n" && !state.entries[1].regular
+    assert !state.entries[2].regular && !scm_records("/repo", "").notice.is_empty()
+}
+
+priv fn scm_fixture_git(root: str, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = scm_command(std.sys.which("git", .BinaryOnly) ?? "", root)
+    cmd.args = ["-c", "core.longpaths=true", "--git-dir=$root/.git", "--work-tree=$root"]
+    for arg in args { cmd.args.push(arg.clone()) }
+    std.sys.Process.run(cmd)?.stdout.trim().clone()
+}
+
+test "Serum SCM discovers a real local Git conflict and opens its literal file without staging" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("serum-scm")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = serum.project_path(temp.path())
+        let folder = serum.project_path(temp.join("sub project")?)
+        std.sys.Fs.make_dir_all(folder)?
+        let name = " [odd] Ω #1.txt"
+        let path = serum.project_path(std.path.join(folder, name))
+        let _ = scm_fixture_git(root, ["init", "--template="])?
+        let trees: Vec<str> = []
+        for value in ["base", "current", "incoming"] {
+            std.sys.Fs.write_atomic(path, value)?
+            let _ = scm_fixture_git(root, ["add", "--", "."])?
+            trees.push(scm_fixture_git(root, ["write-tree"])?)
+        }
+        let _ = scm_fixture_git(root, ["read-tree", "--reset", "-u", trees[1].clone()])?
+        let _ = scm_fixture_git(root, ["read-tree", "-m", trees[0].clone(), trees[1].clone(), trees[2].clone()])?
+        let text = "<<<<<<< HEAD\ncurrent\n=======\nincoming\n>>>>>>> feature\n"
+        std.sys.Fs.write_atomic(path, text)?
+        let s = Editor { root: folder.clone(), folder: folder.clone(), doc: serum.document("", "") }
+        scm_update(mut s, .Refresh)
+        assert s.scm.entries.len() == 1 && s.scm.entries[0].path == name
+        scm_update(mut s, .Choose(root.clone(), name.clone()))
+        assert s.doc.path.is_empty()
+        scm_update(mut s, .Choose(folder.clone(), name.clone()))
+        assert s.doc.path == path && s.merge.open && s.merge.plan.hunks.len() == 1
+        assert serum.project_read(folder, path) == .Some(text.clone())
+        assert scm_refresh(folder).entries.len() == 1
+        merge_close(mut s)
+        let _ = scm_fixture_git(root, ["add", "--", "."])?
+        scm_update(mut s, .Choose(folder.clone(), name.clone()))
+        assert !s.merge.open && s.scm.entries.is_empty() && s.scm.notice.contains("no longer")
+    }
+}

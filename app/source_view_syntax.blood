@@ -1,0 +1,163 @@
+namespace serumapp
+
+@derive(Copy, Eq)
+priv enum SourceRole { Text, Keyword, TypeName, Function, Property, Operator, Number, String, Comment }
+
+@derive(Copy)
+priv struct SourceSpan { start: u64, end: u64, role: SourceRole }
+
+priv struct SourceSyntax {
+    comment: str = ""
+    block: str = ""
+    close: str = ""
+    script: bool = false
+    config: bool = false
+    blood: bool = false
+    backtick: bool = false
+    python: bool = false
+    sql: bool = false
+}
+
+priv fn source_syntax(path: str) -> SourceSyntax {
+    let file = std.text.ascii_lower_str(std.path.file_name(path) ?? "")
+    let parts = file.split(".")
+    let ext = parts[parts.len()-1]
+    match ext {
+        "blood" => SourceSyntax { script: true, blood: true, comment: "//" }
+        "rs" | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "java" | "kt" | "swift" | "dart" | "php" |
+        "go" | "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "css" | "scss" | "jsonc" | "json5" =>
+            SourceSyntax { script: true, comment: "//", block: "/*", close: "*/",
+                config: ext == "jsonc" || ext == "json5" || ext == "css" || ext == "scss",
+                backtick: " go js jsx ts tsx mjs cjs ".contains(" $ext ") }
+        "json" => SourceSyntax { script: true, config: true }
+        "py" | "pyi" | "rb" | "sh" | "bash" | "ps1" | "toml" | "yaml" | "yml" | "env" | "dockerfile" =>
+            SourceSyntax { script: true, comment: "#", python: ext == "py" || ext == "pyi",
+                config: ext == "toml" || ext == "yaml" || ext == "yml" || ext == "env" }
+        "sql" => SourceSyntax { script: true, comment: "--", block: "/*", close: "*/", sql: true }
+        "html" | "xml" | "svg" => SourceSyntax { script: true, block: "<!--", close: "-->" }
+        _ => SourceSyntax {}
+    }
+}
+
+priv fn source_at(line: str, at: u64, value: str) -> bool {
+    if value.is_empty() || at + value.len() > line.len() { return false }
+    for j in 0..value.len() { if line.byte(at+j) != value.byte(j) { return false } }
+    true
+}
+
+priv fn source_letter(c: u8) -> bool {
+    c >= 128 || c == 95 || c >= 65 && c <= 90 || c >= 97 && c <= 122
+}
+
+priv fn source_digit(c: u8) -> bool { c >= 48 && c <= 57 }
+
+priv fn source_word(line: str, start: u64, end: u64, rules: SourceSyntax) -> SourceRole {
+    let next = end
+    while next < line.len() && (line.byte(next) == 32 || line.byte(next) == 9) { next += 1 }
+    if next < line.len() && (line.byte(next) == 58 && (rules.config || rules.blood) ||
+        rules.config && line.byte(next) == 61) { return .Property }
+    if end - start <= 32 {
+        let word = line[start..end]
+        if rules.sql {
+            let folded = std.text.ascii_lower_str(word.clone())
+            if " select from as where join inner outer on by insert into update set delete order table and or values group having limit ".contains(" $folded ") { return .Keyword }
+        }
+        if " as async await break case catch class const continue def defer elif else enum except export extends fails fn for from func function if impl import in interface let loop match move mut namespace needs new priv provide pub raise return self static struct switch test trait try type use var view while with yield ".contains(" $word ") { return .Keyword }
+        if " true false None null nil False True ".contains(" $word ") { return .Number }
+        if " bool byte char double f32 f64 float i8 i16 i32 i64 int long str string u8 u16 u32 u64 void ".contains(" $word ") ||
+            line.byte(start) >= 65 && line.byte(start) <= 90 { return .TypeName }
+    }
+    if next < line.len() && line.byte(next) == 40 { return .Function }
+    .Text
+}
+
+// A nonempty delimiter carries a block comment, template or triple string onto
+// the next row. Byte scans only start slices at ASCII boundaries or token ends.
+priv fn source_spans(line: str, rules: SourceSyntax, mut delimiter: str, paint: bool = true) -> Vec<SourceSpan> {
+    let spans: Vec<SourceSpan> = []
+    if line.is_empty() { return spans }
+    if !rules.script {
+        if paint { spans.push(SourceSpan { start: 0, end: line.len(), role: .Text }) }
+        return spans
+    }
+    if !paint && delimiter.is_empty() && (rules.block.is_empty() || !line.contains(rules.block)) &&
+        (!rules.python || !line.contains("\"\"\"") && !line.contains("'''")) &&
+        (!rules.backtick || !line.contains("`")) { return spans }
+    let i: u64 = 0
+    while i < line.len() {
+        let start = i
+        let c = line.byte(i)
+        let role = SourceRole.Text
+        if !delimiter.is_empty() || source_at(line, i, rules.block) {
+            if delimiter.is_empty() {
+                delimiter = rules.close.clone()
+                i += rules.block.len()
+            }
+            role = if delimiter == rules.close { .Comment } else { .String }
+            if (try line.find_from(delimiter, i)) is .Ok(stop) {
+                i = stop + delimiter.len()
+                delimiter = ""
+            } else { i = line.len() }
+        } else if source_at(line, i, rules.comment) {
+            role = .Comment
+            i = line.len()
+        } else if c == 34 || c == 39 || c == 96 && rules.backtick {
+            role = .String
+            let count: u64 = if rules.python && i+2 < line.len() && line.byte(i+1) == c && line.byte(i+2) == c { 3 } else { 1 }
+            let close = line[i..i+count].clone()
+            if count == 3 || c == 96 { delimiter = close.clone() }
+            i += count
+            while i < line.len() {
+                if source_at(line, i, close) {
+                    i += count
+                    delimiter = ""
+                    break
+                }
+                if line.byte(i) == 92 { i = std.num.min(i+2, line.len()) } else { i += 1 }
+            }
+            if rules.config && i < line.len() && line[i..line.len()].trim().starts_with(":") { role = .Property }
+        } else if source_letter(c) {
+            i += 1
+            while i < line.len() && (source_letter(line.byte(i)) || source_digit(line.byte(i))) { i += 1 }
+            if paint { role = source_word(line, start, i, rules) }
+        } else if source_digit(c) {
+            role = .Number
+            i += 1
+            while i < line.len() && (source_digit(line.byte(i)) || line.byte(i) == 95 ||
+                line.byte(i) == 46 && i+1 < line.len() && source_digit(line.byte(i+1))) { i += 1 }
+        } else {
+            if c != 32 && c != 9 { role = .Operator }
+            i += 1
+        }
+        if !paint { continue }
+        if spans.len() >= 95 { role = .Text }
+        if !spans.is_empty() && spans[spans.len()-1].role == role { spans[spans.len()-1].end = i }
+        else { spans.push(SourceSpan { start, end: i, role }) }
+    }
+    spans
+}
+
+priv fn source_page(s: Editor, first: u64, end: u64) -> Vec<Vec<SourceSpan>> {
+    let rules = source_syntax(s.doc.path)
+    let delimiter = ""
+    let page: Vec<Vec<SourceSpan>> = []
+    for i in 0..end {
+        let spans = source_spans(s.fields[i].value, rules, mut delimiter, i >= first)
+        if i >= first { page.push(move spans) }
+    }
+    page
+}
+
+priv fn source_ink(pa: SerumTheme, role: SourceRole) -> u32 {
+    match role {
+        .Text => pa.text
+        .Keyword => pa.keyword
+        .String => pa.string
+        .Number => pa.number
+        .Comment => pa.comment
+        .TypeName => pa.type_name
+        .Function => pa.function
+        .Property => pa.property
+        .Operator => pa.operator
+    }
+}

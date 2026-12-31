@@ -1,0 +1,162 @@
+namespace serumapp
+
+priv struct SerumMenu {
+    top: str = ""
+    preferences: bool = false
+    selected: u64 = 0
+    clipboard: Option<MenuClipboard> = .None
+}
+
+priv enum MenuAction { Open(str), Dismiss, Back, Select(u64), Execute(str) }
+
+priv fn menu_titles() -> Vec<str> { ["File", "Edit", "Selection", "View", "Go", "Run", "Terminal", "Help"] }
+
+priv fn menu_rows(name: str) -> Vec<str> {
+    match name {
+        "Menus" => menu_titles()
+        "File" => ["New File", "New Window", "-", "Open File…", "Open Folder…", "Open Recent", "-", "Save", "Save As…", "Save All", "-", "Auto Save", "Preferences", "-", "Close Editor", "Close Window"]
+        "Preferences" => ["Settings…", "Keyboard Shortcuts", "User Snippets…", "-", "Themes"]
+        "Edit" => ["Undo", "Redo", "-", "Cut", "Copy", "Paste", "-", "Duplicate Line"]
+        "Selection" => ["Select Line", "Collapse Selection"]
+        "View" => ["Command Palette…", "Explorer", "Terminal Panel", "-", "Themes", "Toggle Full Screen"]
+        "Go" => ["Open File…", "-", "First Line", "Last Line"]
+        "Run" => ["Run Project", "Start Debugging", "Stop Debugging"]
+        "Terminal" => ["Terminal Panel", "-", "New Terminal", "Clear Terminal", "Stop Terminal", "Split Terminal"]
+        "Help" => ["Keyboard Shortcuts", "About Serum"]
+        "Shortcuts" => ["Open File…", "Command Palette…", "Save", "Settings…", "-", "Close"]
+        "About" => ["Serum IDE", "Version 0.1.0", "-", "Close"]
+        _ => []
+    }
+}
+
+priv fn menu_keycap(label: str) -> str {
+    match label {
+        "New File" => "Ctrl+N", "Open Folder…" => "Ctrl+K", "Close Editor" => "Ctrl+W", "Open File…" => "Ctrl+O", "Save" => "Ctrl+S", "Command Palette…" => "Ctrl+Shift+P",
+        "Settings…" => "Ctrl+,", "Cut" => "Ctrl+X", "Copy" => "Ctrl+C", "Paste" => "Ctrl+V", "Explorer" => "Ctrl+B", "Terminal Panel" => "Ctrl+`", "Undo" => "Ctrl+Z", "Redo" => "Ctrl+Shift+Z", "Preferences" => "›", _ => ""
+    }
+}
+
+priv fn menu_available(s: Editor, label: str) -> bool {
+    match label {
+        "File" | "Edit" | "Selection" | "View" | "Go" | "Run" | "Terminal" | "Help" => true
+        "Save" => s.doc.dirty && !s.doc.path.is_empty()
+        "New Terminal" => !s.terminal.active
+        "Stop Terminal" | "Clear Terminal" => s.terminal.active
+        "Close Editor" => !s.doc.path.is_empty()
+        "Copy" | "Cut" => s.active_line < s.fields.len() && !s.fields[s.active_line].selection.is_empty()
+        "Paste" => s.active_line < s.fields.len()
+        "Undo" => (!s.merge_history.entries.is_empty() && merge_can_replay(s.merge_history, serum.document_text(s.doc), false)) || s.active_line < s.fields.len() && !s.fields[s.active_line].undo_stack.entries.is_empty()
+        "Redo" => (!s.merge_history.entries.is_empty() && merge_can_replay(s.merge_history, serum.document_text(s.doc), true)) || s.active_line < s.fields.len() && !s.fields[s.active_line].redo_stack.entries.is_empty()
+        "Duplicate Line" | "Select Line" | "Collapse Selection" | "First Line" | "Last Line" => s.active_line < s.fields.len()
+        "New File" | "Open Folder…" | "Open File…" | "Close Window" | "Preferences" | "Settings…" | "Themes" | "Explorer" | "Terminal Panel" |
+        "Run Project" | "Toggle Full Screen" | "Command Palette…" | "Keyboard Shortcuts" | "About Serum" | "Close" => true
+        _ => false
+    }
+}
+
+priv fn menu_step(s: Editor, rows: [str], prev: u64, backward: bool) -> u64 {
+    let n = rows.len()
+    if n == 0 { return 0 }
+    for offset in 1..n+1 {
+        let i = if backward { (prev + n - offset) % n } else { (prev + offset) % n }
+        if menu_available(s, rows[i]) { return i }
+    }
+    n
+}
+
+priv fn menu_list(s: Editor) -> str {
+    if s.menu.preferences { "Preferences" } else { s.menu.top.clone() }
+}
+
+priv fn menu_first(s: Editor) -> u64 {
+    let rows = menu_rows(menu_list(s))
+    if rows.is_empty() { 0 } else { menu_step(s, rows, rows.len()-1, false) }
+}
+
+priv fn menu_update(mut s: Editor, move a: MenuAction, mut cmds: ui.Cmds<Action>) {
+    if s.confirm { s.menu = SerumMenu {}; return }
+    match move a {
+        .Open(title) => {
+            if (title != "Menus" && !menu_titles().contains(title)) || s.menu.top == title { s.menu = SerumMenu {}; return }
+            s.menu = SerumMenu { top: move title }
+            s.menu.selected = menu_first(s)
+        }
+        .Dismiss => s.menu = SerumMenu {}
+        .Back => {
+            if s.menu.preferences {
+                s.menu.preferences = false
+                let rows = menu_rows("File")
+                for i in 0..rows.len() { if rows[i] == "Preferences" { s.menu.selected = i } }
+            } else { s.menu = SerumMenu {} }
+        }
+        .Select(i) => {
+            let rows = menu_rows(menu_list(s))
+            if i < rows.len() && menu_available(s, rows[i]) { s.menu.selected = i }
+        }
+        .Execute(label) => {
+            if !menu_available(s, label) { return }
+            if menu_titles().contains(label) {
+                s.menu = SerumMenu { top: label.clone() }
+                s.menu.selected = menu_first(s)
+                return
+            }
+            if label == "Preferences" {
+                s.menu = SerumMenu { top: "File", preferences: true }
+                s.menu.selected = menu_first(s)
+                return
+            }
+            s.menu = SerumMenu {}
+            let line = s.active_line
+            match label {
+                "New File" => cmds.send(.File(.New))
+                "Open Folder…" => cmds.send(.File(.Folder))
+                "Run Project" => cmds.send(.Run(.Review))
+                "Copy" | "Cut" | "Paste" => {
+                    let f = s.fields[line]
+                    s.menu.clipboard = .Some(MenuClipboard { operation: label.clone(), path: s.doc.path.clone(),
+                        line, rev: f.rev, anchor: f.selection.anchor, caret: f.selection.caret })
+                    cmds.send(.Jump(line, source_scope(s)))
+                }
+                "Undo" | "Redo" => {
+                    let field = s.fields[line]
+                    cmds.send(.Change(line, ui.FieldChange { operation: if label == "Undo" { .Undo } else { .Redo },
+                        selection: field.selection, basis: .Some(field.rev) }, source_scope(s)))
+                }
+                "Save" => cmds.send(.Save)
+                "Open File…" => cmds.send(.Command(.Files))
+                "Command Palette…" => cmds.send(.Command(.Palette))
+                "Explorer" => cmds.send(.ToggleExplorer)
+                "Terminal Panel" => cmds.send(.Terminal(.Toggle))
+                "New Terminal" | "Stop Terminal" | "Clear Terminal" => {
+                    s.terminal.open = true
+                    if label == "New Terminal" { cmds.send(.Terminal(.Start(s.root.clone()))) }
+                    else if label == "Stop Terminal" { cmds.send(.Terminal(.Stop(s.terminal.id))) }
+                    else { cmds.send(.Terminal(.Clear(s.terminal.id))) }
+                }
+                "Themes" => cmds.send(.Theme(.Toggle))
+                "Settings…" => cmds.send(.Settings(.Toggle))
+                "Close Window" => cmds.send(.Close)
+                "Close Editor" => cmds.send(.Tab(.Close(s.doc.path.clone())))
+                "Toggle Full Screen" => cmds.fullscreen()
+                "First Line" => cmds.send(.Jump(0, source_scope(s)))
+                "Last Line" => cmds.send(.Jump(s.fields.len()-1, source_scope(s)))
+                "Duplicate Line" => {
+                    let original = s.fields[line].value.clone()
+                    let next = change_span(mut s, line, original.len(), line, original.len(), "\n$original")
+                    cmds.send(.Jump(next, source_scope(s)))
+                }
+                "Select Line" | "Collapse Selection" => {
+                    let caret = s.fields[line].selection.caret
+                    if label == "Select Line" { s.fields[line].select(0, s.fields[line].value.len()) }
+                    else { s.fields[line].select(caret, caret) }
+                    cmds.send(.Jump(line, source_scope(s)))
+                }
+                "Keyboard Shortcuts" | "About Serum" => {
+                    s.menu.top = if label == "About Serum" { "About" } else { "Shortcuts" }
+                    s.menu.selected = menu_first(s)
+                }
+                _ => ()
+            }
+        }
+    }
+}

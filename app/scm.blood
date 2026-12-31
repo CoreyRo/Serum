@@ -1,0 +1,112 @@
+namespace serumapp
+
+priv enum ScmAction { Refresh, Choose(str, str) }
+priv struct ScmEntry { path: str, regular: bool }
+priv struct ScmState {
+    open: bool = false, root: str = "", entries: Vec<ScmEntry> = [], notice: str = ""
+}
+
+priv fn scm_new() -> ScmState { ScmState {} }
+
+// ls-files -u -z returns consecutive index stages for each literal pathname.
+priv fn scm_records(root: str, data: str) -> ScmState {
+    let state = ScmState { open: true, root: root.clone() }
+    for record in data.split("\u{0}") {
+        if record.is_empty() { continue }
+        let .Ok(tab) = try record.find("\t") else { continue }
+        let header = record[0..tab].clone()
+        let fields = header.split(" ")
+        if fields.len() != 3 || !(fields[2] == "1" || fields[2] == "2" || fields[2] == "3") { continue }
+        let path = record[tab + 1..record.len()].clone()
+        if path.is_empty() { continue }
+        let regular = fields[0] == "100644" || fields[0] == "100755"
+        let count = state.entries.len()
+        if count > 0 && state.entries[count - 1].path == path {
+            if !regular { state.entries[count - 1].regular = false }
+        } else { state.entries.push(ScmEntry { path, regular }) }
+    }
+    if state.entries.is_empty() { state.notice = "No merge changes." }
+    state
+}
+
+priv fn scm_command(git: str, root: str) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command(git)
+    cmd.cwd = root.clone()
+    let env: Vec<str> = ["GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"]
+    if std.sys.Env.var_non_empty("SystemRoot") is .Some(system) { env.push("SystemRoot=$system") }
+    cmd.env = .Some(move env)
+    cmd.timeout_ns = 2000000000
+    cmd
+}
+
+priv fn scm_refresh(root: str) -> ScmState needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let unavailable = ScmState { open: true, root: root.clone(), notice: "Could not read the local Git index." }
+    if !serum.project_allowed(root, root, true) { return unavailable }
+    let git = serum.project_path(std.sys.which("git", .BinaryOnly) ?? "")
+    if !std.path.OsPath.from_str(git).is_absolute() || std.path.is_under_in(std.path.host_flavor(), git, root) {
+        unavailable.notice = "Install Git outside the project to see merge changes."
+        return unavailable
+    }
+    let resolved = serum.project_path(if std.path.host_flavor() is .Windows { git.clone() } else { std.sys.Fs.resolve(git) ?? "" })
+    if !std.path.OsPath.from_str(resolved).is_absolute() || std.path.is_under_in(std.path.host_flavor(), resolved, root) { return unavailable }
+    let cmd = scm_command(resolved, root)
+    cmd.args = ["--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files", "--unmerged", "-z", "--", "."]
+    let .Ok(out) = try std.sys.run_bytes(cmd, 2097152) else { return unavailable }
+    if out.truncated { unavailable.notice = "The merge index exceeds the 2 MiB discovery limit."; return unavailable }
+    if out.timed_out || out.status != (std.sys.Exit.Code { code: 0 }) { return unavailable }
+    let .Ok(data) = try std.text.from_utf8(out.stdout) else {
+        unavailable.notice = "The merge index contains a path outside UTF-8."
+        return unavailable
+    }
+    scm_records(root, data)
+}
+
+priv fn scm_update(mut s: Editor, move change: ScmAction) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if s.confirm || s.merge.open { return }
+    if change is .Choose(root, _) && (!s.scm.open || root != s.root || root != s.scm.root) { return }
+    s.show_explorer = true
+    s.scm = scm_refresh(s.root)
+    if change is .Choose(_, path) {
+        for entry in s.scm.entries {
+            if entry.path != path { continue }
+            let full = serum.project_path(std.path.join(s.root, path))
+            if !entry.regular || !serum.project_allowed(s.root, full, false) {
+                s.scm.notice = "This conflict has no regular project file to open."
+                return
+            }
+            if serum.project_read(s.root, full).is_none() {
+                s.scm.notice = "This conflict requires a readable UTF-8 text file up to 1 MiB."
+                return
+            }
+            open_editor_path(mut s, full)
+            if s.doc.path == full { merge_open(mut s, 0, false) } else { s.scm.notice = s.status.clone() }
+            return
+        }
+        if s.scm.notice.is_empty() || s.scm.notice == "No merge changes." { s.scm.notice = "This file is no longer unmerged." }
+    }
+}
+
+priv fn scm_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
+    let width = explorer_width(v.width())
+    let base = chrome_surface(pa)
+    let surface = v.style(ui.Style { bg: .Some(color(base)), clip_children: true })
+    let title = chrome_type(mut v, explorer_ink(base, pa.title), 15.0)
+    let body = chrome_type(mut v, explorer_ink(base, pa.text), 13.0)
+    let button = v.style(ui.Style { color: .Some(color(explorer_ink(base, pa.text))), hover_bg: .Some(color(pa.hover)), font: ui.Font.sized(14.0, 0) })
+    v.col("scm", ui.Box { w: .Fixed { pt: width }, h: .Fill, style: surface }) { mut v =>
+        v.row("header", ui.Box { h: .Fixed { pt: 48.0 }, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.text_box("title", "Source Control", .Fill, .Hug, title)
+            v.button_box("refresh", "Refresh", .Hug, .Hug, button, .Scm(.Refresh))
+        }
+        chrome_divider(pa, mut v, "rule", false)
+        v.scroll("changes", ui.Box { h: .Fill, pad: ui.Insets.all(10.0), gap: 4.0 }) { mut v =>
+            v.text_box("heading", "Merge Changes (${s.scm.entries.len()})", .Fill, .Hug, title)
+            if !s.scm.notice.is_empty() { v.text_box("status", s.scm.notice, .Fill, .Hug, body) }
+            for entry in s.scm.entries {
+                let name = entry.path.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+                v.button_box("file-${entry.path}", explorer_label(mut v, name, width - 28.0), .Fill, .Fixed { pt: 30.0 }, button, .Scm(.Choose(s.root.clone(), entry.path.clone())))
+                v.describe_click_label(name)
+            }
+        }
+    }
+}

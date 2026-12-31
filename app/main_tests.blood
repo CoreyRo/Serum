@@ -1,0 +1,32 @@
+namespace serumapp
+
+test "Serum launch honors absolute file arguments outside the current folder" {
+    assert launch_path(.Windows, "C:\\tools", "D:\\src\\demo.txt") == "D:\\src\\demo.txt"
+    assert launch_path(.Posix, "/opt", "/work/sample.txt") == "/work/sample.txt"
+    assert launch_path(.Posix, "/work", "./src/demo.txt") == "/work/src/demo.txt"
+}
+
+test "Serum native fields preserve Unicode text and CRLF across split and join" {
+    let s = Editor { root: "", folder: "", doc: serum.document("hello.txt", "αβ\r\nlast"),
+        fields: [ui.TextField { value: "αβ" }, ui.TextField { value: "last" }] }
+    assert change_span(mut s, 0, 2, 0, 2, "\n") == 1
+    assert s.doc.dirty && s.fields.len() == 3
+    assert s.fields[0].value == "α" && s.fields[1].value == "β"
+    assert serum.document_text(s.doc) == "α\r\nβ\r\nlast"
+    assert change_span(mut s, 0, 2, 1, 0, "") == 0
+    assert s.fields.len() == 2 && s.fields[0].selection.caret == 2
+    assert serum.document_text(s.doc) == s.doc.original
+}
+
+test "Serum standalone window protects a draft on close and cancel" {
+    provide { std.sys.Host } {
+        let s = Editor { root: "", folder: "", doc: serum.document("sample.txt", "a"),
+            fields: [ui.TextField { value: "a" }] }
+        let cmds = ui.Cmds.new<Action>()
+        let _ = change_span(mut s, 0, 1, 0, 1, "b")
+        update(mut s, .Close, mut cmds)
+        assert s.confirm && s.tabs.quitting
+        update(mut s, .Cancel, mut cmds)
+        assert !s.confirm && s.doc.dirty && serum.document_text(s.doc) == "ab"
+    }
+}

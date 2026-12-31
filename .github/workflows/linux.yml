@@ -1,0 +1,60 @@
+name: Verify Serum on Linux
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_CPU: x86-64
+  AORTA_NO_UPDATE_CHECK: '1'
+
+jobs:
+  linux:
+    if: github.repository == 'CoreyRo/Serum' && github.event.repository.private == true && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, serum]
+    timeout-minutes: 60
+    env:
+      BLOOD_CC: clang-19
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Scan the workspace and test the Linux scanner gate
+        run: bash scripts/scan-blood.sh --test-gate .
+      - name: Test, build and package on Linux x64
+        run: |
+          set -euo pipefail
+          blood --version | grep -Eq '^blood 0\.0\.28([[:space:]]|$)'
+          blood pkg fetch
+          bash scripts/test-linux.sh
+          bash scripts/build-linux.sh
+          bash scripts/package-linux.sh
+          bash scripts/test-install-linux.sh
+      - name: Stage private Linux CI artifacts
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --check --strict Serum-linux-x86_64.tar.gz.sha256)
+          cp scripts/install.sh dist/install.sh
+          (cd dist && sha256sum Serum-linux-x86_64.tar.gz install.sh > SHA256SUMS.txt)
+      - name: Smoke-test the installed Linux package
+        run: |
+          set -euo pipefail
+          export HOME
+          HOME=$(mktemp -d "$RUNNER_TEMP/serum-smoke.XXXXXXXX")
+          sh dist/install.sh --local "$PWD/dist"
+          env -u LD_LIBRARY_PATH timeout 15s "$HOME/.local/bin/serum" --version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: serum-linux-x86_64
+          path: |
+            dist/Serum-linux-x86_64.tar.gz
+            dist/Serum-linux-x86_64.tar.gz.sha256
+            dist/install.sh
+            dist/SHA256SUMS.txt
+          if-no-files-found: error

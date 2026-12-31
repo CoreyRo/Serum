@@ -1,0 +1,203 @@
+namespace serumapp
+
+priv enum CommandAction { Palette, Files, Query(str), Move(bool, u64), Accept, Choose(str), Dismiss }
+
+priv struct CommandEntry { id: str, label: str, detail: str = "" }
+priv struct CommandMatch { index: u64, rank: u64 }
+priv struct CommandState {
+    open: bool = false, files: bool = false, root: str = "", query: str = "",
+    entries: Vec<CommandEntry> = [], matches: Vec<CommandMatch> = [], selected: u64 = 0,
+    limited: bool = false, direct: bool = false
+}
+
+priv fn command_catalog(s: Editor) -> Vec<CommandEntry> {
+    let entries: Vec<CommandEntry> = [
+        CommandEntry { id: "quick-open", label: "Quick Open File", detail: "Ctrl+P" },
+        CommandEntry { id: "new", label: "New File" },
+        CommandEntry { id: "folder", label: "Open Folder" },
+        CommandEntry { id: "explorer", label: "Toggle File Explorer" },
+        CommandEntry { id: "terminal", label: "Toggle Terminal" },
+        CommandEntry { id: "theme", label: "Change Color Theme" },
+        CommandEntry { id: "settings", label: "Open Settings" },
+        CommandEntry { id: "shortcuts", label: "Keyboard Shortcuts" }
+    ]
+    if !s.doc.path.is_empty() {
+        entries.push(CommandEntry { id: "save", label: "Save File", detail: "Ctrl+S" })
+        entries.push(CommandEntry { id: "close-tab", label: "Close Active Tab" })
+    }
+    for group in ["Edit", "Selection", "Go", "Run", "Terminal", "Help", "View"] {
+        for label in menu_rows(group) {
+            if label == "Open File…" || label == "Command Palette…" || label == "Explorer" || label == "Themes" ||
+                label == "Terminal Panel" || label == "Keyboard Shortcuts" || !menu_available(s, label) { continue }
+            entries.push(CommandEntry { id: "menu/$label", label: label.clone(), detail: menu_keycap(label) })
+        }
+    }
+    entries
+}
+
+// Scan once per invocation. Each directory is enumerated through the same
+// project boundary and symlink checks as the explorer.
+priv fn command_files(mut picker: CommandState) needs { std.sys.Fs } {
+    let folders: Vec<str> = [picker.root.clone()]
+    let prefix = picker.root.len() + if picker.root.ends_with("/") { 0 } else { 1 }
+    let i: u64 = 0
+    while i < folders.len() {
+        let children = serum.project_list(picker.root, folders[i])
+        i += 1
+        for child in children {
+            if child.dir {
+                if child.name == ".git" || child.name == ".blood" || child.name == "node_modules" { continue }
+                if folders.len() < 256 { folders.push(child.path.clone()) } else { picker.limited = true }
+            } else {
+                if picker.entries.len() >= 4096 { picker.limited = true; return }
+                picker.entries.push(CommandEntry { id: child.path.clone(), label: child.name.clone(), detail: child.path[prefix..child.path.len()].clone() })
+            }
+        }
+    }
+}
+
+// Exact, prefix and contiguous matches precede ordered subsequences. Within
+// a subsequence, prefer word starts and fewer skipped characters.
+priv fn command_score(candidate: str, query: str) -> Option<u64> {
+    let name = std.text.ascii_lower_str(candidate)
+    if query.is_empty() || name == query { return .Some(0) }
+    if name.starts_with(query) { return .Some(1000 + name.len()) }
+    if (try name.find(query)) is .Ok(at) { return .Some(100000 + at*2 + name.len()) }
+    let cursor: u64 = 0
+    let first: u64 = 0
+    let inside: u64 = 0
+    let letters: u64 = 0
+    for scalar in query.chars() {
+        if scalar == 32 || scalar == 9 { continue }
+        let matched = false
+        while cursor < name.len() {
+            let decoded = std.text.decode_char(name, cursor)
+            let at = cursor
+            cursor += decoded.len
+            if decoded.c != scalar { continue }
+            if letters == 0 { first = at }
+            if at > 0 {
+                let prev = name.byte(at-1)
+                if prev != 32 && prev != 45 && prev != 95 && prev != 47 && prev != 46 { inside += 1 }
+            }
+            matched = true
+            letters += 1
+            break
+        }
+        if !matched { return .None }
+    }
+    if letters == 0 { return .Some(0) }
+    .Some(1000000 + inside*128 + (cursor-first)*4 + first)
+}
+
+priv fn command_order(a: CommandMatch, b: CommandMatch) -> Ordering {
+    if a.rank != b.rank { return if a.rank < b.rank { .Less } else { .Greater } }
+    if a.index < b.index { return .Less }
+    if a.index > b.index { return .Greater }
+    .Equal
+}
+
+priv fn command_filter(mut picker: CommandState) {
+    let query = std.text.ascii_lower_str(if picker.files { serum.project_path(picker.query.trim()) } else { picker.query.trim() })
+    picker.matches.clear()
+    picker.selected = 0
+    for i in 0..picker.entries.len() {
+        let entry = picker.entries[i]
+        let rank = command_score(entry.label, query) ?? std.u64.MAX
+        if picker.files && !query.is_empty() {
+            if command_score(entry.detail, query) is .Some(path_rank) { rank = std.num.min(rank, path_rank+2000) }
+        }
+        if rank < std.u64.MAX { picker.matches.push(CommandMatch { index: i, rank }) }
+    }
+    picker.matches.sort_by(command_order)
+}
+
+// An exact project-relative path remains usable beyond the bounded discovery index.
+priv fn command_direct(mut picker: CommandState) needs { std.sys.Fs } {
+    if picker.direct {
+        let _ = (try picker.entries.pop()).ok()
+        picker.direct = false
+    }
+    let query = serum.project_path(picker.query)
+    if query.is_empty() || (!picker.limited && !query.contains("/")) || std.path.OsPath.from_str(query).is_absolute() { return }
+    let path = serum.project_path(std.path.join(picker.root, query))
+    for item in picker.entries { if item.id == path { return } }
+    if !serum.project_allowed(picker.root, path, false) { return }
+    picker.entries.push(CommandEntry { id: path.clone(), label: std.path.file_name(path) ?? query.clone(), detail: query.clone() })
+    picker.direct = true
+}
+
+priv fn command_route(s: Editor, id: str) -> Option<Action> needs { std.sys.Fs } {
+    if s.commands.files {
+        if s.root != s.commands.root || !serum.project_allowed(s.root, id, false) { return .None }
+        return .Some(.Open(id.clone()))
+    }
+    if id.starts_with("menu/") {
+        let label = id[5..id.len()].clone()
+        if menu_available(s, label) { return .Some(.Menu(.Execute(move label))) }
+        return .None
+    }
+    match id {
+        "quick-open" => .Some(.Command(.Files))
+        "new" => .Some(.File(.New))
+        "folder" => .Some(.File(.Folder))
+        "explorer" => .Some(.ToggleExplorer)
+        "terminal" => .Some(.Terminal(.Toggle))
+        "theme" => .Some(.Theme(.Toggle))
+        "settings" => .Some(.Settings(.Toggle))
+        "shortcuts" => .Some(.Menu(.Execute("Keyboard Shortcuts")))
+        "save" if !s.doc.path.is_empty() => .Some(.Save)
+        "close-tab" if !s.doc.path.is_empty() => .Some(.Tab(.Close(s.doc.path.clone())))
+        _ => .None
+    }
+}
+
+priv fn command_accept(mut s: Editor, id: str) -> Option<Action> needs { std.sys.Fs } {
+    let route = command_route(s, id)
+    if route.is_none() && s.commands.files { s.status = "The selected file is no longer available in this project." }
+    s.commands = CommandState {}
+    move route
+}
+
+priv fn command_update(mut s: Editor, move change: CommandAction, mut cmds: ui.Cmds<Action>) -> Option<Action> needs { std.sys.Fs } {
+    if s.confirm { return .None }
+    if change is .Palette || change is .Files {
+        s.commands = CommandState { open: true, files: change is .Files, root: s.root.clone() }
+        if s.commands.files { command_files(mut s.commands) } else { s.commands.entries = command_catalog(s) }
+        command_filter(mut s.commands)
+        cmds.focus(ui.key("serum").child("command-overlay").child("position").child("command-launcher").child("query"))
+        return .None
+    }
+    if !s.commands.open { return .None }
+    match move change {
+        .Query(text) => {
+            let end = text.floor_char_boundary(std.num.min(text.len(), 256))
+            s.commands.query = text[0..end].clone()
+            if s.commands.files { command_direct(mut s.commands) }
+            command_filter(mut s.commands)
+        }
+        .Move(up, count) => {
+            let n = s.commands.matches.len()
+            if n > 0 {
+                if up { s.commands.selected -= std.num.min(s.commands.selected, count) }
+                else { s.commands.selected += std.num.min(n-1-s.commands.selected, count) }
+            }
+        }
+        .Dismiss => s.commands = CommandState {}
+        .Accept => {
+            if s.commands.selected >= s.commands.matches.len() { return .None }
+            let index = s.commands.matches[s.commands.selected].index
+            let id = s.commands.entries[index].id.clone()
+            return command_accept(mut s, id)
+        }
+        .Choose(id) => {
+            for row in s.commands.matches {
+                if s.commands.entries[row.index].id == id {
+                    return command_accept(mut s, id)
+                }
+            }
+        }
+        _ => ()
+    }
+    .None
+}
