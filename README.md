@@ -12,7 +12,7 @@
   <a href="#windows-desktop-installer"><img alt="Windows x64 installation" src="https://img.shields.io/badge/Windows-x64-22252c?style=flat-square"></a>
   <a href="#install-from-the-command-line"><img alt="Linux x64 installation" src="https://img.shields.io/badge/Linux-x64-22252c?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0-only license" src="https://img.shields.io/badge/License-AGPL--3.0--only-22252c?style=flat-square"></a>
-  <a href="docs/blood-scan.md"><img alt="Blood Scanner 0.17.0 · complete local scan" src="https://img.shields.io/badge/Blood%20Scanner%200.17.0-complete-238636?style=flat-square"></a>
+  <a href="docs/blood-scan.md"><img alt="Blood Scanner 0.17.0 · 91/100 (A) · local scan" src="https://img.shields.io/badge/Blood%20Scanner%200.17.0-91%2F100%20(A)-238636?style=flat-square"></a>
   <a href="https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml"><img alt="Blood scan on main" src="https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml/badge.svg?branch=main"></a>
 </p>
 
@@ -146,7 +146,7 @@ You can use Serum alongside any tool that edits local files. [Sinus](https://git
 
 ## Build from source
 
-GitHub Actions builds and tests Serum on GitHub-hosted [Windows](.github/workflows/build.yml) and [Ubuntu](.github/workflows/linux.yml) runners for pull requests and pushes to `main`. The [Blood scan workflow](https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml) runs Blood Scanner 0.17.0 on the same events. The live badge shows the latest result on `main`. See the [local report](docs/blood-scan.md) for reproduction steps.
+GitHub Actions builds and tests Serum on GitHub-hosted [Windows](.github/workflows/build.yml) and [Ubuntu](.github/workflows/linux.yml) runners for pushes to `main` and pull requests targeting `main`. The [Blood scan workflow](https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml) runs Blood Scanner 0.17.0 on pushes to `main` and all pull requests. The live badge shows the latest result on `main`. See the [local report](docs/blood-scan.md) for reproduction steps.
 
 Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and add its compiler directory to `PATH`. The [editor core](core/) handles documents and project file access. The [desktop app](app/) supplies the native window and controls. Start with [the application entry point](app/shell/main.blood) or open a feature folder such as [the terminal](app/terminal/) or [document editing](core/document/). Each folder keeps its tests beside the implementation and shares the parent package manifest.
 
