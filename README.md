@@ -12,6 +12,7 @@
   <a href="#windows-desktop-installer"><img alt="Windows x64 installation" src="https://img.shields.io/badge/Windows-x64-22252c?style=flat-square"></a>
   <a href="#install-from-the-command-line"><img alt="Linux x64 installation" src="https://img.shields.io/badge/Linux-x64-22252c?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0-only license" src="https://img.shields.io/badge/License-AGPL--3.0--only-22252c?style=flat-square"></a>
+  <a href="docs/blood-scan.md"><img alt="Blood Scanner 0.17.0 · complete local scan" src="https://img.shields.io/badge/Blood%20Scanner%200.17.0-complete-238636?style=flat-square"></a>
 </p>
 
 [Open a project](#open-a-project) &nbsp; · &nbsp; [Install](#install-serum) &nbsp; · &nbsp; [Build from source](#build-from-source) &nbsp; · &nbsp; [Work with agents](#work-with-agents)
