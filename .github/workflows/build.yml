@@ -3,6 +3,8 @@ name: Verify and package Serum
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -14,9 +16,8 @@ env:
 
 jobs:
   windows:
-    if: github.repository == 'CoreyRo/Serum' && github.event.repository.private == true && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Windows, X64, serum]
-    timeout-minutes: 60
+    runs-on: windows-2022
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
@@ -24,6 +25,56 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Provision pinned Windows compilers and native scanner
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tools = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/blood-tools"
+          Set-Location -LiteralPath $tools.FullName
+          function Get-VerifiedFile($Url, $File, $Sha256) {
+              curl.exe --disable --fail --location --retry 3 --proto '=https' --proto-redir '=https' --output $File $Url
+              if ((Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -ne $Sha256) { throw "Unexpected digest for $File" }
+          }
+          $bloodUrl = 'https://github.com/anomalyco/blood/releases/download'
+          Get-VerifiedFile "$bloodUrl/v0.0.28/blood-0.0.28-windows-x86_64.zip" blood.zip '096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b'
+          Expand-Archive -LiteralPath blood.zip -DestinationPath blood
+          "$tools/blood/bin" >> $env:GITHUB_PATH
+          Get-VerifiedFile 'https://github.com/CoreyRo/Aorta/releases/download/v0.3.0/aorta-windows-x64.exe' aorta.exe '51eb521073082a094476466901f5237b70bb71deee9466f8b4ccadbd70134b70'
+          $tools.FullName >> $env:GITHUB_PATH
+          Get-VerifiedFile 'https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe' inno.exe 'f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b'
+          $innoDir = Join-Path $tools.FullName 'inno'
+          $installer = Start-Process ./inno.exe -ArgumentList "/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$innoDir`"" -Wait -PassThru
+          if ($installer.ExitCode -ne 0 -or !(Test-Path "$innoDir/ISCC.exe")) { throw 'Inno Setup installation failed.' }
+          $innoDir >> $env:GITHUB_PATH
+          # The native scanner uses its own locked compiler and dependency cache.
+          Get-VerifiedFile "$bloodUrl/v0.0.26/blood-0.0.26-windows-x86_64.zip" scanner-compiler.zip '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb'
+          Expand-Archive -LiteralPath scanner-compiler.zip -DestinationPath scanner-compiler
+          $revision = 'f24dd127c9592539a07bbc48955a4d04eae55b37'
+          git init -q scanner-src
+          git -C scanner-src config core.autocrlf false
+          git -C scanner-src fetch --depth 1 https://github.com/hashgraph-online/blood-scanner.git $revision
+          git -C scanner-src checkout --quiet --detach FETCH_HEAD
+          Set-Location scanner-src
+          if ((git rev-parse HEAD) -cne $revision) { throw 'Unexpected scanner source revision.' }
+          $lock = '25e6e42e4e008ff1f78a6561fc7b4b5d899936e405104d44f4c3c3bc96c4570f'
+          if ((Get-FileHash package.lock).Hash -ne $lock) { throw 'Unexpected scanner lock.' }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $env:BLOOD_CC = "$env:ProgramFiles\LLVM\bin\clang.exe"
+          $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH"
+          $env:BLOOD_BIN = "$tools/scanner-compiler/bin/blood.exe"
+          $env:BLOOD_CACHE_DIR = "$tools/scanner-cache"
+          $env:BLOOD_TOOLCHAIN = 'local'
+          $env:BLOOD_TOOLCHAIN_AUTO = '0'
+          & $env:BLOOD_BIN pkg fetch
+          if ((Get-FileHash package.lock).Hash -ne $lock) { throw 'Scanner lock changed during fetch.' }
+          $env:BLOOD_OFFLINE = '1'
+          $scanner = "$tools/blood-scanner.exe"
+          & $env:BLOOD_BIN build blood_scanner_cli.main --release --frozen --offline -o $scanner
+          "BLOOD_SCANNER_WINDOWS_BIN=$scanner" >> $env:GITHUB_ENV
+          "BLOOD_SCANNER_WINDOWS_SHA256=$((Get-FileHash $scanner).Hash)" >> $env:GITHUB_ENV
       - name: Scan the workspace and test the native scanner gate
         run: |
           $ErrorActionPreference = 'Stop'
@@ -48,7 +99,7 @@ jobs:
           pwsh -NoProfile -File ./scripts/package-windows.ps1
           pwsh -NoProfile -File ./scripts/package-inno.ps1 -Version 0.1.0
           pwsh -NoProfile -File ./scripts/test-install-windows.ps1
-      - name: Stage private Windows CI artifacts
+      - name: Stage Windows CI artifacts
         run: |
           $ErrorActionPreference = 'Stop'
           $records = foreach ($file in 'Serum-windows-x86_64.zip', 'Serum-Setup-windows-x86_64.exe') {
@@ -83,5 +134,4 @@ jobs:
           if-no-files-found: error
 
   linux:
-    needs: windows
     uses: ./.github/workflows/linux.yml
