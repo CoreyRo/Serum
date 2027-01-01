@@ -42,7 +42,7 @@ priv fn theme_action(mut s: Editor, move change: ThemeAction) needs { std.sys.Fs
 
 priv fn theme_button(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
     let style = v.style(ui.Style { bg: .Some(color(if s.theme_open { pa.selected } else { pa.control })),
-        hover_bg: .Some(color(pa.hover)), border: .Some(color(chrome_edge(pa))), border_w: 1.0, radius: 3.0 })
+        hover_bg: .Some(color(pa.hover)), radius: 3.0 })
     let label = if s.themes.follow { "Theme: Follow Sinus" } else { "Color theme" }
     chrome_action_button(mut v, "theme-button", label, .Hug, .Fixed { pt: 32.0 }, style, pa.text, 14.0, .Theme(.Toggle), "contrast")
     v.describe_click_label("Color theme: ${pa.name} by ${pa.author}")

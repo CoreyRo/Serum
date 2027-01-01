@@ -91,6 +91,10 @@ priv fn settings_font(face: u8) -> str {
     }
 }
 
+priv fn settings_theme_match(panel: Settings, pa: SerumTheme) -> bool {
+    settings_match(panel, "Themes", "appearance colors follow Sinus ${pa.name} ${pa.author}")
+}
+
 priv fn settings_match(settings: Settings, page: str, words: str) -> bool {
     let filter = std.text.ascii_lower_str(settings.query.trim())
     if filter.is_empty() { return settings.page == page }
