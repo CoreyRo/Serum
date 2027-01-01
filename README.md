@@ -7,12 +7,12 @@
 **Preview 0.1.0**
 
 <p align="center">
-  <a href="https://blood-lang.org/"><img alt="Blood 0.0.29" src="https://img.shields.io/badge/Blood-0.0.29-ff6156?style=flat-square"></a>
+  <a href="https://blood-lang.org/"><img alt="Blood 0.0.30" src="https://img.shields.io/badge/Blood-0.0.30-ff6156?style=flat-square"></a>
   <a href="https://github.com/anomalyco/blood"><img alt="Canonical Blood repository" src="https://img.shields.io/badge/Canonical-anomalyco%2Fblood-dc1f3a"></a>
   <a href="#windows-desktop-installer"><img alt="Windows x64 installation" src="https://img.shields.io/badge/Windows-x64-22252c?style=flat-square"></a>
   <a href="#install-from-the-command-line"><img alt="Linux x64 installation" src="https://img.shields.io/badge/Linux-x64-22252c?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0-only license" src="https://img.shields.io/badge/License-AGPL--3.0--only-22252c?style=flat-square"></a>
-  <a href="docs/blood-scan.md"><img alt="Blood Scanner 0.19.0 · 91/100 (A) · local scan" src="https://img.shields.io/badge/Blood%20Scanner%200.19.0-91%2F100%20(A)-238636?style=flat-square"></a>
+  <a href="docs/blood-scan.md"><img alt="Blood Scanner 0.20.2 · 91/100 (A) · local scan" src="https://img.shields.io/badge/Blood%20Scanner%200.20.2-91%2F100%20(A)-238636?style=flat-square"></a>
   <a href="https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml"><img alt="Blood scan on main" src="https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml/badge.svg?branch=main"></a>
 </p>
 
@@ -146,9 +146,9 @@ You can use Serum alongside any tool that edits local files. [Sinus](https://git
 
 ## Build from source
 
-GitHub Actions builds and tests Serum on GitHub-hosted [Windows](.github/workflows/build.yml) and [Ubuntu](.github/workflows/linux.yml) runners for pushes to `main` and pull requests targeting `main`. The [Blood scan workflow](https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml) runs Blood Scanner 0.19.0 on pushes to `main` and all pull requests. The live badge shows the latest result on `main`. See the [local report](docs/blood-scan.md) for reproduction steps.
+GitHub Actions builds and tests Serum on GitHub-hosted [Windows](.github/workflows/build.yml) and [Ubuntu](.github/workflows/linux.yml) runners for pushes to `main` and pull requests targeting `main`. The [Blood scan workflow](https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml) runs Blood Scanner 0.20.2 on pushes to `main` and all pull requests. The live badge shows the latest result on `main`. See the [local report](docs/blood-scan.md) for reproduction steps.
 
-Install [Blood 0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29) and add its compiler directory to `PATH`. The [editor core](core/) handles documents and project file access. The [desktop app](app/) supplies the native window and controls. Start with [the application entry point](app/shell/main.blood) or open a feature folder such as [the terminal](app/terminal/) or [document editing](core/document/). Each folder keeps its tests beside the implementation and shares the parent package manifest.
+Install [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30) and add its compiler directory to `PATH`. The [editor core](core/) handles documents and project file access. The [desktop app](app/) supplies the native window and controls. Start with [the application entry point](app/shell/main.blood) or open a feature folder such as [the terminal](app/terminal/) or [document editing](core/document/). Each folder keeps its tests beside the implementation and shares the parent package manifest.
 
 Clone the public repository with Git.
 
@@ -157,7 +157,7 @@ git clone https://github.com/CoreyRo/Serum.git
 cd Serum
 ~~~
 
-If you work on Serum with a coding agent, start with [AGENTS.md](AGENTS.md) and the [Aorta skill](.agents/skills/aorta/SKILL.md). On Windows, follow the [local setup](.agents/skills/aorta/SKILL.md#set-up-the-tools) to install Aorta 0.3.1 and verify Blood. After the doctor step sets `$H`, run these local checks at the workspace root.
+If you work on Serum with a coding agent, start with [AGENTS.md](AGENTS.md) and the [Aorta skill](.agents/skills/aorta/SKILL.md). On Windows, follow the [local setup](.agents/skills/aorta/SKILL.md#set-up-the-tools) to install Aorta 0.3.2 and verify Blood. After the doctor step sets `$H`, run these local checks at the workspace root.
 
 ~~~powershell
 & $H context serum.save_document
@@ -167,7 +167,7 @@ If you work on Serum with a coding agent, start with [AGENTS.md](AGENTS.md) and 
 
 ### Windows source build
 
-Use PowerShell 7 in an x64 Visual Studio developer shell with C++ build tools, the Windows SDK, LLVM, the [Visual C++ runtime](https://aka.ms/vc14/vc_redist.x64.exe) and Aorta 0.3.1. Run these commands from the repository root.
+Use PowerShell 7 in an x64 Visual Studio developer shell with C++ build tools, the Windows SDK, LLVM, the [Visual C++ runtime](https://aka.ms/vc14/vc_redist.x64.exe) and Aorta 0.3.2. Run these commands from the repository root.
 
 ~~~powershell
 blood pkg fetch
@@ -187,7 +187,7 @@ bash ./scripts/build-linux.sh
 ./serum .
 ~~~
 
-For local Aorta checks, use a trusted Linux build and install it at `~/.local/bin/aorta`, add its directory to PATH, or set `AORTA_BIN` to its absolute path. When installed, the test and build scripts use Python 3 to validate `aorta doctor` and select the Blood 0.0.29 compiler it reports. See the [Linux host instructions](.agents/skills/aorta/SKILL.md#linux-host).
+For local Aorta checks, use a trusted Linux build and install it at `~/.local/bin/aorta`, add its directory to PATH, or set `AORTA_BIN` to its absolute path. When installed, the test and build scripts use Python 3 to validate `aorta doctor` and select the Blood 0.0.30 compiler it reports. See the [Linux host instructions](.agents/skills/aorta/SKILL.md#linux-host).
 
 Keep `lib/libwgpu_native.so` with the Linux executable.
 

@@ -18,9 +18,9 @@ cp -- "$scratch/path with spaces/aorta" "$HOME/.local/bin/aorta"
 [[ $(serum_aorta_path) == "$HOME/.local/bin/aorta" ]]
 export AORTA_BIN="$scratch/path with spaces/aorta"
 [[ $(serum_aorta_path) == "$AORTA_BIN" ]]
-export TEST_DOCTOR='{"ok":true,"aorta":"0.3.1","version":"blood 0.0.29 (test)","executable":"/bin/true"}'
+export TEST_DOCTOR='{"ok":true,"aorta":"0.3.2","version":"blood 0.0.30 (test)","executable":"/bin/true"}'
 [[ $(serum_aorta_compiler "$AORTA_BIN") == /bin/true ]]
-TEST_DOCTOR=${TEST_DOCTOR/0.0.29/0.0.290}
+TEST_DOCTOR=${TEST_DOCTOR/0.0.30/0.0.300}
 if serum_aorta_compiler "$AORTA_BIN" >/dev/null 2>&1; then exit 1; fi
 AORTA_BIN=./aorta
 if serum_aorta_path; then exit 1; fi

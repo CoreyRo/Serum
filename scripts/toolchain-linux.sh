@@ -16,8 +16,8 @@ else
     compiler=$(type -P blood)
 fi
 version=$("$compiler" --version)
-if [[ ! $version =~ ^blood[[:space:]]0\.0\.29([[:space:]]|$) ]]; then
-    echo "Expected Blood 0.0.29, found $version." >&2
+if [[ ! $version =~ ^blood[[:space:]]0\.0\.30([[:space:]]|$) ]]; then
+    echo "Expected Blood 0.0.30, found $version." >&2
     exit 1
 fi
 echo "$version"

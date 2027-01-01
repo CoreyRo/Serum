@@ -15,7 +15,7 @@
     }
   ],
   "blood": {
-    "testedVersions": ["0.0.29"]
+    "testedVersions": ["0.0.30"]
   },
   "platforms": ["windows", "linux"],
   "topics": ["editor", "desktop"],

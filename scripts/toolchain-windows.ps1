@@ -15,11 +15,11 @@ function Get-SerumToolchain {
         (Get-Command aorta.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
     )
     $hostPath = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
-    if (!$hostPath) { throw 'Install Aorta 0.3.1 or add its verified executable directory to PATH.' }
+    if (!$hostPath) { throw 'Install Aorta 0.3.2 or add its verified executable directory to PATH.' }
     $doctor = & $hostPath doctor | ConvertFrom-Json -ErrorAction Stop
     if ($LASTEXITCODE -ne 0 -or $doctor.ok -isnot [bool] -or !$doctor.ok -or
-        $doctor.aorta -cne '0.3.1' -or $doctor.version -cnotmatch '^blood 0\.0\.29(?:\s|$)') {
-        throw 'Serum requires Aorta 0.3.1 with Blood 0.0.29.'
+        $doctor.aorta -cne '0.3.2' -or $doctor.version -cnotmatch '^blood 0\.0\.30(?:\s|$)') {
+        throw 'Serum requires Aorta 0.3.2 with Blood 0.0.30.'
     }
     $env:BLOOD_BIN = (Resolve-Path -LiteralPath $doctor.executable).Path
     Write-Host "Aorta $($doctor.aorta) · $($doctor.version) · $env:BLOOD_BIN"

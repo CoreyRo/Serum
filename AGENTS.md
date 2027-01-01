@@ -2,7 +2,7 @@
 
 Use [the local Aorta skill](.agents/skills/aorta/SKILL.md) first for Blood implementation, diagnosis and review. Each agent working on Windows checks its own Aorta and compiler from the Serum checkout. Use local inspection and verification commands. Keep provider sessions and credentials outside this workflow.
 
-Serum pins Blood 0.0.29. Run workspace checks from the repository root containing `workspace.blood`. Start with the owning manifest under `app/` or `core/` and the tests in the relevant feature folder. Internal folders inherit the package namespace and have no separate manifest. Use Aorta `context` for definitions and callers, `reuse` for existing APIs and `ask` for the local language guide. Use the doctor-reported compiler for exact signatures.
+Serum pins Blood 0.0.30. Run workspace checks from the repository root containing `workspace.blood`. Start with the owning manifest under `app/` or `core/` and the tests in the relevant feature folder. Internal folders inherit the package namespace and have no separate manifest. Use Aorta `context` for definitions and callers, `reuse` for existing APIs and `ask` for the local language guide. Use the doctor-reported compiler for exact signatures.
 
 Run the smallest relevant regression first. Before handoff run Aorta `finish` for the workspace and use the platform build script for the application. With concurrent workers, have one owner run the integrated gates to avoid simultaneous builds in a shared checkout. Report each package, actual pass counts, cached results and any remaining platform checks.
 
