@@ -13,7 +13,7 @@ $fixtures = [IO.Directory]::CreateTempSubdirectory('serum-native-scanner-fixture
 function Assert-Scan([string] $Label, [int] $Expected, [string] $Directory, [string] $StatusText = '') {
     $output = @(& $pwsh -NoProfile -NonInteractive -File $gate -Project $Directory 2>&1)
     if ($LASTEXITCODE -ne $Expected -or $output.Count -ne 1 -or
-        [string]$output[0] -notlike 'Blood Scanner 0.19.0:*' -or
+        [string]$output[0] -notlike 'Blood Scanner 0.20.2:*' -or
         !([string]$output[0]).Contains($StatusText) -or
         ([string]$output[0]).Contains($fixtures) -or ([string]$output[0]).Contains('private-fixture-marker')) {
         throw "Unexpected status or unredacted output for $Label (expected $Expected, got $LASTEXITCODE)."

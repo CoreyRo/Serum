@@ -2,7 +2,7 @@
 # Exercise the real gate and pinned scanner using disposable project directories.
 set -euo pipefail
 umask 077
-: "${BLOOD_SCANNER_BIN:?Set an absolute path to the locally provisioned v0.19.0 scanner.}"
+: "${BLOOD_SCANNER_BIN:?Set an absolute path to the locally provisioned v0.20.2 scanner.}"
 gate="$(cd -- "$(dirname -- "$0")" && pwd -P)/scan-blood.sh"
 fixtures=$(mktemp -d)
 trap 'rm -rf -- "$fixtures"' EXIT
