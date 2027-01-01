@@ -107,3 +107,37 @@ test "Serum language tools complete escaped identifiers with the original prefix
         }
     }
 }
+
+test "Serum language results wrap beside quick fixes in a compact editor" {
+    let s = source_fixture("/project/demo.blood", "fn example() {}")
+    s.language.mode = "Diagnostics"
+    s.language.epoch = s.source_epoch
+    s.language.version = s.merge.generation
+    s.language.issues = [serum.BloodDiagnostic { line: 0, column: 1, end_column: 2,
+        message: "Unexpected closing delimiter in this expression.", fix_title: "Remove unexpected delimiter", replacement: "" }]
+    for _ in 0..3 { s.language.issues.push(s.language.issues[0].clone()) }
+    for width in [370.0f32, 900.0f32] {
+        let scene = ui.Scene.open<Action>(256, width, 320.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => language_view(s, s.themes.active, mut v) })
+        let row = ui.key("language").child("issue-0")
+        let result = row.child("location")
+        let .Some(target) = scene.rect_of(result) else { assert false; return }
+        let .Some(label) = scene.rect_of(result.child("label")) else { assert false; return }
+        let .Some(fix) = scene.rect_of(row.child("fix")) else { assert false; return }
+        assert scene.control(result).is_some() && scene.control(row.child("fix")).is_some()
+        assert label.w > 0.0 && target.x + target.w <= fix.x + 1.0 && fix.x + fix.w <= width
+        if width < 400.0 { assert label.h > fix.h } else { assert label.h <= fix.h }
+        let last = ui.key("language").child("issue-3").child("location")
+        let .Some(bottom) = scene.rect_of(last) else { assert false; return }
+        assert bottom.y + bottom.h <= 320.0
+        for _ in 0..12 {
+            scene.input_with(mut s, .Key { key: .Tab, mods: ui.Mods {} }, { s, mut v => language_view(s, s.themes.active, mut v) }, source_test_update)
+            if scene.focused() == last { break }
+        }
+        assert scene.focused() == last
+        scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods {} }, { s, mut v => language_view(s, s.themes.active, mut v) }, source_test_update)
+        assert s.fields[0].selection.anchor == 1 && s.fields[0].selection.caret == 2
+        s.fields[0].select(0,0)
+    }
+}

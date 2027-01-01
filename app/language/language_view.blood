@@ -55,6 +55,14 @@ priv fn language_hover(mut s: Editor, scene: ui.Scene<Action>) -> bool {
     true
 }
 
+priv fn language_result(mut v: ui.View<Action>, key: str, label: str, surface: ui.StyleId, text: ui.StyleId, move action: Action) {
+    v.row(key, ui.Box { style: surface, w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.xy(6.0, 3.0) }) { mut v =>
+        v.on_click(move action)
+        v.describe_click_label(label)
+        v.text_box("label", label, .Fill, .Hug, text)
+    }
+}
+
 priv fn language_view(s: Editor, pa: SerumTheme, mut v: ui.View<Action>) {
     if !language_enabled(s) || s.language.epoch != s.source_epoch || s.language.version != s.merge.generation { return }
     let lang = s.language
@@ -63,6 +71,7 @@ priv fn language_view(s: Editor, pa: SerumTheme, mut v: ui.View<Action>) {
         !s.fields[s.active_line].selection.is_empty()) { return }
     let surface = v.style(ui.Style { bg: .Some(color(pa.surface)), clip_children: true })
     let text = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(13.0, 18) })
+    let result = v.style(ui.Style { bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)), radius: 2.0 })
     let button = v.style(ui.Style { color: .Some(color(pa.text)), hover_bg: .Some(color(pa.hover)), radius: 4.0,
         pad: ui.Insets.xy(6.0, 2.0), font: ui.Font.sized(13.0, 18) })
     v.col("language", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: ui.Insets.xy(10.0, 4.0), style: surface }) { mut v =>
@@ -87,7 +96,7 @@ priv fn language_view(s: Editor, pa: SerumTheme, mut v: ui.View<Action>) {
             if lang.mode == "Diagnostics" {
                 let issue = lang.issues[i]
                 v.row("issue-$i", ui.Box { w: .Fill }) { mut v =>
-                    v.button_box("location", "${issue.line+1}:${issue.column+1}  ${issue.message}", .Fill, .Hug, button, .Language(.Pick(g, i)))
+                    language_result(mut v, "location", "${issue.line+1}:${issue.column+1}  ${issue.message}", result, text, .Language(.Pick(g, i)))
                     if !issue.fix_title.is_empty() { v.button_box("fix", issue.fix_title, .Hug, .Hug, button, .Language(.Fix(g, i))) }
                 }
             } else {
@@ -95,7 +104,7 @@ priv fn language_view(s: Editor, pa: SerumTheme, mut v: ui.View<Action>) {
                 let label = if lang.mode == "Suggestions" { "${hit.name}  ·  ${hit.kind}" }
                     else if lang.mode == "Symbol info" { hit.signature.clone() }
                     else { "${std.path.relative(s.root, hit.path)}:${hit.line+1}:${hit.column+1}  ${hit.name}" }
-                v.button_box("result-$i", label, .Fill, .Hug, button, .Language(.Pick(g, i)))
+                language_result(mut v, "result-$i", label, result, text, .Language(.Pick(g, i)))
             }
         }
         if lang.index.truncated && lang.mode != "Diagnostics" { v.text_box("limit", "Workspace index limit reached", .Fill, .Hug, text) }
