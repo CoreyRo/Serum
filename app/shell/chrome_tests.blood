@@ -101,3 +101,36 @@ test "Serum chrome avoids duplicate Run and theme controls across desktop layout
         }
     }
 }
+
+test "Serum chrome uses tonal buttons while keeping the command input and panel outlined" {
+    let s = Editor { root: "/studio", folder: "/studio", doc: serum.document("main.blood", ""), show_explorer: true }
+    let scene = ui.Scene.open<Action>(512, 1200.0, 680.0)
+    let window = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v =>
+        v.col("frame", ui.Box.fill()) { mut v =>
+            chrome_toolbar(s, mut v)
+            v.row("body", ui.Box.fill()) { mut v =>
+                chrome_rail(s, mut v)
+                explorer_view(s.themes.active, s, mut v)
+                command_box(s, 500.0, mut v)
+            }
+        }
+    })
+    let bar = ui.key("frame").child("toolbar")
+    let body = ui.key("frame").child("body")
+    let tools = body.child("explorer").child("header")
+    let input = body.child("command-launcher")
+    let controls = [bar.child("commands"), bar.child("theme-button"), body.child("activity").child("files"),
+        tools.child("new"), tools.child("more"), input.child("heading").child("dismiss")]
+    for key in controls {
+        let assert .Some(i) = scene.slab.v.decl.find(key)
+        let style = scene.slab.v.decl.style_of(i.to_u64())
+        assert style.border_w == 0.0 && style.bg.is_some() && style.hover_bg.is_some()
+        assert style.radius > 0.0 && style.radius <= 3.0
+        assert scene.control(key).is_some()
+    }
+    for key in [input, input.child("query")] {
+        let assert .Some(i) = scene.slab.v.decl.find(key)
+        assert scene.slab.v.decl.style_of(i.to_u64()).border_w == 1.0
+    }
+}
