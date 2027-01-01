@@ -32,7 +32,7 @@ try {
     $good = [IO.Directory]::CreateDirectory((Join-Path $fixtures 'valid project')).FullName
     $empty = [IO.Directory]::CreateDirectory((Join-Path $fixtures 'empty')).FullName
     $source = Join-Path $good 'main.blood'
-    [IO.File]::WriteAllText((Join-Path $good 'package.blood'), 'Package { name: "fixture", version: "1.0.0", toolchain: "0.0.29", entry: "fixture.main" }')
+    [IO.File]::WriteAllText((Join-Path $good 'package.blood'), 'Package { name: "fixture", version: "1.0.0", toolchain: "0.0.30", entry: "fixture.main" }')
     [IO.File]::WriteAllText($source, "namespace fixture`npub fn main() -> u8 { 0 }")
     Add-FixtureMetadata $good
     Assert-Scan 'complete project' 0 $good
@@ -49,7 +49,7 @@ try {
 
     # A complete host must not mask a required coverage gap in the library.
     $workspace = [IO.Directory]::CreateDirectory((Join-Path $fixtures 'two members')).FullName
-    [IO.File]::WriteAllText((Join-Path $workspace 'workspace.blood'), 'Workspace { toolchain: "0.0.29", members: ["app", "core"] }')
+    [IO.File]::WriteAllText((Join-Path $workspace 'workspace.blood'), 'Workspace { toolchain: "0.0.30", members: ["app", "core"] }')
     foreach ($member in @('app', 'core')) {
         $folder = [IO.Directory]::CreateDirectory((Join-Path $workspace $member)).FullName
         [IO.File]::WriteAllText((Join-Path $folder 'package.blood'), "Package { name: `"$member`", version: `"1.0.0`" }")

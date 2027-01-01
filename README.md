@@ -12,7 +12,7 @@
   <a href="#windows-desktop-installer"><img alt="Windows x64 installation" src="https://img.shields.io/badge/Windows-x64-22252c?style=flat-square"></a>
   <a href="#install-from-the-command-line"><img alt="Linux x64 installation" src="https://img.shields.io/badge/Linux-x64-22252c?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0-only license" src="https://img.shields.io/badge/License-AGPL--3.0--only-22252c?style=flat-square"></a>
-  <a href="docs/blood-scan.md"><img alt="Blood Scanner 0.19.0 · 91/100 (A) · local scan" src="https://img.shields.io/badge/Blood%20Scanner%200.19.0-91%2F100%20(A)-238636?style=flat-square"></a>
+  <a href="docs/blood-scan.md"><img alt="Blood Scanner 0.20.2 · 91/100 (A) · local scan" src="https://img.shields.io/badge/Blood%20Scanner%200.20.2-91%2F100%20(A)-238636?style=flat-square"></a>
   <a href="https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml"><img alt="Blood scan on main" src="https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml/badge.svg?branch=main"></a>
 </p>
 
