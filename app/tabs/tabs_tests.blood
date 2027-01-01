@@ -172,3 +172,30 @@ test "Serum tabs center icons filenames and close controls between one point div
         }
     }
 }
+
+test "Serum tabs retain the unsaved marker and close target in a single visible slot" {
+    provide { std.sys.MemFs } {
+        let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+        std.sys.Fs.make_dir_all("/src")?
+        for name in ["one", "非常に長いファイル名.blood", "three"] {
+            std.sys.Fs.write_atomic("/src/$name", "ok")?
+            open_editor_path(mut s, "/src/$name")
+        }
+        open_editor_path(mut s, "/src/非常に長いファイル名.blood")
+        let _ = change_span(mut s, 0, 0, 0, 0, "!")
+        let scene = ui.Scene.open<Action>(128, 172.0, 100.0)
+        scene.prefer(.Instant)
+        let win = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut win, ui.OutlineText {}, draw_tab_fixture)
+        let strip = ui.key("workspace").child("document-tabs")
+        let row = strip.child("tab-1").child("header")
+        assert scene.rect_of(row.child("file-type").child("unsaved")).is_some()
+        let .Some(prev) = scene.rect_of(strip.child("previous")) else { assert false; return }
+        let .Some(close) = scene.rect_of(row.child("close")) else { assert false; return }
+        let .Some(next) = scene.rect_of(strip.child("next")) else { assert false; return }
+        assert prev.x + prev.w <= close.x && close.w == 24.0
+        assert close.x + close.w <= next.x && next.x + next.w <= 172.0
+        scene.input_with(mut s, .Activate { id: row.child("close") }, draw_tab_fixture, handle_tab_fixture)
+        assert s.confirm && s.tabs.order.len() == 3
+    }
+}
