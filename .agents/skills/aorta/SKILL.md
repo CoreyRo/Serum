@@ -45,6 +45,22 @@ $env:BLOOD_BIN = $Blood
 $d | Select-Object aorta, executable, version
 ~~~
 
+## Linux host
+
+Use a trusted native Linux build of Aorta 0.3.1 and Blood 0.0.29 on x86_64 Linux. In Bash at the Serum workspace root, use the same discovery and doctor checks as the Linux build scripts. They prefer an explicit absolute `AORTA_BIN`, then `~/.local/bin/aorta`, then an executable in an absolute PATH directory. Python 3 validates the doctor JSON.
+
+~~~bash
+set -e
+source scripts/aorta-linux.sh
+H=$(serum_aorta_path)
+export AORTA_NO_UPDATE_CHECK=1
+BLOOD_BIN=$(serum_aorta_compiler "$H")
+export BLOOD_BIN
+"$H" context serum.save_document
+"$H" verify 'shared document'
+"$H" finish
+~~~
+
 ## Inspect and verify the workspace
 
 Stay at the Serum root containing `workspace.blood` for workspace checks. Inspect `core/package.blood` for the editor library and `app/package.blood` for the native application. Run `& $Blood pkg fetch` to provision the dependencies from the checked-in workspace lock. The developer's local Blood cache can live outside the checkout via `BLOOD_CACHE_DIR`.

@@ -3,7 +3,18 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
     echo 'Run these Serum scripts on x86_64 Linux.' >&2
     exit 1
 fi
-compiler=$(command -v blood)
+# A source-built Aorta installation is optional. Select the compiler its doctor verified.
+source "$(dirname -- "${BASH_SOURCE[0]}")/aorta-linux.sh"
+if host=$(serum_aorta_path); then
+    compiler=$(serum_aorta_compiler "$host")
+    export BLOOD_BIN="$compiler"
+else
+    if [[ -n ${AORTA_BIN:-} ]]; then
+        echo 'AORTA_BIN must be an absolute executable file.' >&2
+        exit 1
+    fi
+    compiler=$(type -P blood)
+fi
 version=$("$compiler" --version)
 if [[ ! $version =~ ^blood[[:space:]]0\.0\.29([[:space:]]|$) ]]; then
     echo "Expected Blood 0.0.29, found $version." >&2
