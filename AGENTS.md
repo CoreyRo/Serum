@@ -12,10 +12,14 @@ On Linux, run the same pinned Blood compiler natively. Check its version, then r
 
 Follow the [project UI design and acceptance rules](docs/ui-design.md) before coding and when reviewing native UI changes.
 
+Audit every screenshot before presentation. Independently review the whole screen against the user-approved references, Material Design best practices and app-wide consistency. Check hierarchy, spacing, alignment, typography, colors, component states and clear selection. Reject failures, return specific findings to the owner and require corrected captures before presentation. Record unverified states.
+
 ## Working on any task
 
 Before starting, inspect the existing implementation and prior project decisions. Establish the agreed scope and observable acceptance criteria from the request. Resolve material ambiguities before changing behavior. Preserve approved behavior, placement and removals unless the request explicitly changes them. Keep speculative changes outside the task.
 
 Give each worker the relevant reference, acceptance criteria, file ownership and existing evidence. Reuse verified findings and test results where the inputs still match. Repeat an investigation or check only when something changed or a coverage gap remains. Report the result, evidence and material blockers succinctly.
+
+For an explicitly requested swarm, maintain forward progress through verified completion. Check actual active work and continuously reassign freed capacity to independent remaining implementation, review, proof and integration without waiting for another prompt. Respect host and project limits, exclusive file ownership, and all safety and approval holds. Actively resolve blockers and own follow-through. Avoid duplicate tests and artificial busywork.
 
 Automate the checks that establish acceptance. When a dependency is unavailable, use a representative mock where feasible and identify what the mock proves and what remains unverified. Keep corrections to these working rules in this project.
