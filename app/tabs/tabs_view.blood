@@ -75,7 +75,10 @@ priv fn editor_tab_strip(s: Editor, mut v: ui.View<Action>, width: f32) {
                     }
                     v.on_click(.Tab(.Select(path.clone())))
                     v.describe_click_label(label)
-                    v.button_box("select", name, .Fill, .Fixed { pt: 24.0 }, if current { title } else { plain }, .Tab(.Select(path.clone())))
+                    v.row("select", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, style: if current { title } else { plain } }) { mut v =>
+                        v.text_box("name", name, .Fill, .Hug, if current { title } else { plain })
+                    }
+                    v.on_click(.Tab(.Select(path.clone())))
                     v.describe_click_label(label)
                     v.button_box("close", "×", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, close_style, .Tab(.Close(path.clone())))
                     v.describe_click_label("Close $path")
