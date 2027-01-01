@@ -1,0 +1,63 @@
+namespace serumapp
+
+// Exercise the same startup and picker handlers as the desktop shell. The
+// dedicated restart gate launches one native test process for each phase.
+test "Serum standalone theme process restart" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("serum-theme")?
+        defer tmp.close_quiet()
+        let profile = std.sys.Env.var_non_empty("SERUM_RESTART_PROFILE") ?? tmp.path().clone()
+        let step = std.sys.Env.var_non_empty("SERUM_RESTART_PHASE") ?? ""
+        let phases: Vec<str> = if step.is_empty() { ["initial", "override", "custom", "blood", "follow"] } else { [step.clone()] }
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("LOCALAPPDATA", profile)
+            std.sys.Env.Test.set("XDG_DATA_HOME", profile)
+            let parent = serum_theme_folder(true)
+            assert !parent.is_empty() && !serum_theme_folder(false).is_empty()
+            let folder = std.path.join(profile, "workspace")
+            std.sys.Fs.make_dir_all(folder)?
+            std.sys.Fs.make_dir_all(parent)?
+            let file = std.path.join(parent, "serum-themes.json")
+            for phase in phases {
+                if phase == "initial" {
+                    std.sys.Fs.write_atomic(file, std.json.encode(SharedAppearance { theme: "Blood", author: "Sinus" }))?
+                } else if phase == "override" {
+                    let item = SharedTheme { name: "Test paper", author: "Fixture", background: "#eff3f6",
+                        foreground: "#12151b", accent: "#005691", syntax: ["#171717", "#003377"] }
+                    std.sys.Fs.write_atomic(file, std.json.encode(SharedAppearance { theme: item.name.clone(), author: item.author.clone(), saved: [move item] }))?
+                } else if phase == "blood" {
+                    let material = SerumTheme {}
+                    std.sys.Fs.write_atomic(file, std.json.encode(SharedAppearance { theme: material.name.clone(), author: material.author.clone() }))?
+                }
+                let s = startup(folder)
+                let active = s.themes.active.name.clone()
+                let inherited = s.themes.parent.name.clone()
+                if phase == "initial" {
+                    assert s.themes.follow && active == "Blood" && s.themes.active.accent == 0xcc2740
+                    theme_action(mut s, .Toggle)
+                    theme_action(mut s, .Choose(0))
+                    assert !s.themes.follow && s.themes.active.name == "Material Dark+"
+                } else if phase == "override" {
+                    assert inherited == "Test paper" && !s.themes.follow && active == "Material Dark+"
+                    theme_action(mut s, .Toggle)
+                    theme_action(mut s, .Follow)
+                    assert s.themes.follow && s.themes.active.name == inherited
+                } else if phase == "custom" {
+                    assert s.themes.follow && active == "Test paper" && s.themes.active.author == "Fixture"
+                    assert s.themes.active.bg == 0xeff3f6 && s.themes.active.keyword == 0x003377
+                    theme_action(mut s, .Toggle)
+                    theme_action(mut s, .Choose(1))
+                    assert !s.themes.follow && s.themes.active.name == "Blood"
+                } else if phase == "blood" {
+                    assert inherited == "Material Dark+" && !s.themes.follow && active == "Blood"
+                    theme_action(mut s, .Toggle)
+                    theme_action(mut s, .Follow)
+                    assert s.themes.follow && s.themes.active.name == inherited
+                } else {
+                    assert phase == "follow" && inherited == "Material Dark+" && s.themes.follow && active == inherited
+                }
+                std.sys.Fs.write_atomic(std.path.join(profile, "$phase.ok"), active)?
+            }
+        }
+    }
+}
