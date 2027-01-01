@@ -77,6 +77,20 @@ test "Serum compact toolbar keeps workspace controls reachable with an unsaved d
         }
         assert right <= w
         assert scene.rect_of(base.child("commands").child("prompt")).is_some() == (w >= 620.0)
+        let assert .Some(commands) = scene.rect_of(base.child("commands"))
+        for (dirty, merge, settings) in [(true, true, false), (false, false, false), (true, false, true)] {
+            s.doc.dirty = dirty
+            s.merge.open = merge
+            s.settings = Settings { open: settings, page: "Themes" }
+            scene.invalidate()
+            let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => chrome_toolbar(s, mut v) })
+            let assert .Some(current) = scene.rect_of(base.child("commands"))
+            assert current.x == commands.x && current.w == commands.w
+            assert scene.control(base.child("save")).is_some() == (dirty && !merge)
+        }
+        s.merge.open = false
+        s.settings = Settings {}
+        s.doc.dirty = true
     }
 }
 

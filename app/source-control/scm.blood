@@ -64,7 +64,7 @@ priv fn scm_refresh(root: str) -> ScmState needs { std.sys.Fs, std.sys.Env, std.
 priv fn scm_update(mut s: Editor, move change: ScmAction) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     if s.confirm || s.merge.open { return }
     if change is .Choose(root, _) && (!s.scm.open || root != s.root || root != s.scm.root) { return }
-    s.show_explorer = true
+    if s.compact_viewport { s.compact_explorer = true } else { s.show_explorer = true }
     s.scm = scm_refresh(s.root)
     if change is .Choose(_, path) {
         for entry in s.scm.entries {
