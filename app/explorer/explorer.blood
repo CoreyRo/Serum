@@ -13,6 +13,10 @@ priv struct ExplorerState {
 
 priv enum ExplorerAction { Toggle(str), Outline, Options, Collapse, Refresh }
 
+priv fn explorer_visible(s: Editor, width: f32) -> bool {
+    if width < 620.0 { s.compact_explorer } else { s.show_explorer }
+}
+
 priv fn explorer_width(viewport: f32) -> f32 {
     if viewport >= 1200.0 { 273.0 } else if viewport >= 850.0 { 220.0 } else { 186.0 }
 }

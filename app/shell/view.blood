@@ -7,7 +7,7 @@ priv fn draw(id: Window, s: Editor, mut v: ui.View<Action>) {
     let pa = s.themes.active
     let base = v.style(ui.Style { bg: .Some(color(pa.bg)) })
     let width = v.width()
-    let side = if s.show_explorer { explorer_width(width) + 1.0 } else { 0.0 }
+    let side = if explorer_visible(s, width) { explorer_width(width) + 1.0 } else { 0.0 }
     let available = std.num.max(0.0, width-53.0-side)
     v.stack("serum", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         v.col("desktop", ui.Box.fill()) { mut v =>
@@ -32,7 +32,7 @@ priv fn draw(id: Window, s: Editor, mut v: ui.View<Action>) {
             v.row("panes", ui.Box { h: .Fill, w: .Fill }) { mut v =>
                 chrome_rail(s, mut v)
                 chrome_divider(pa, mut v, "rail-edge", true)
-                if s.show_explorer {
+                if explorer_visible(s, width) {
                     if s.scm.open { scm_view(pa, s, mut v) } else { explorer_view(pa, s, mut v) }
                     chrome_divider(pa, mut v, "explorer-edge", true)
                 }
@@ -110,5 +110,27 @@ test "Serum desktop pane dividers preserve the available editor area and stay ou
             assert rule.h == 1.0 && rule.w > 0.0
             assert scene.control(edge).is_none()
         }
+    }
+}
+
+test "Serum compact explorer leaves the document full width and restores the desktop choice" {
+    let s = Editor { root: "/src", folder: "/src", doc: serum.document("", "") }
+    let panes = ui.key("serum").child("desktop").child("panes")
+    let cmds = ui.Cmds.new<Action>()
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        for width in [1080.0f32, 360.0f32, 480.0f32, 620.0f32, 1440.0f32] {
+            let scene = ui.Scene.open<Action>(1024, width, 680.0)
+            let window = ui.Window.headless(.Dark)
+            let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => draw(.Main, s, mut v) })
+            let assert .Some(source) = scene.rect_of(panes.child("source"))
+            assert source.x == 53.0 + (if width < 620.0 { 0.0 } else { explorer_width(width)+1.0 })
+            assert source.x+source.w == width
+        }
+        s.compact_viewport = true
+        update(mut s, .ToggleExplorer, mut cmds)
+        assert explorer_visible(s, 360.0) && explorer_visible(s, 1080.0)
+        s.compact_viewport = false
+        update(mut s, .ToggleExplorer, mut cmds)
+        assert explorer_visible(s, 360.0) && !explorer_visible(s, 1080.0)
     }
 }

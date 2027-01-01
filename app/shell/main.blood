@@ -23,6 +23,8 @@ priv struct Editor {
     theme_reveal: bool = false
     active_line: u64 = 0
     show_explorer: bool = true
+    compact_explorer: bool = false
+    compact_viewport: bool = false
     merge: MergeState = MergeState {}
     merge_history: MergeHistory = MergeHistory {}
     source_epoch: u64 = 0
@@ -131,7 +133,8 @@ priv fn update(mut s: Editor, move action: Action, mut cmds: ui.Cmds<Action>) ne
         .Explorer(change) => explorer_update(mut s, move change)
         .File(change) => file_update(mut s, move change, mut cmds)
         .ToggleExplorer => {
-            s.show_explorer = !s.show_explorer || s.scm.open
+            if s.compact_viewport { s.compact_explorer = !s.compact_explorer || s.scm.open }
+            else { s.show_explorer = !s.show_explorer || s.scm.open }
             s.scm.open = false
         }
         .Command(change) => {

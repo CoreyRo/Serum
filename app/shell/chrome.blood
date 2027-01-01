@@ -83,10 +83,16 @@ priv fn toolbar_action_style(pa: SerumTheme, mut v: ui.View<Action>) -> ui.Style
         pressed_bg: .Some(color(serum_mix(surface, pa.title, 0.16))), radius: 6.0 })
 }
 
-priv fn toolbar_action(mut v: ui.View<Action>, key: str, label: str, icon: str, pa: SerumTheme, move action: Action) {
+priv fn toolbar_action(mut v: ui.View<Action>, key: str, label: str, icon: str, pa: SerumTheme, move action: Action, visible: bool = true) {
+    let font = ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+    let width = ui.Sizing.Fixed { pt: v.measure_text(label, font) + 17.0 + 6.0 + 20.0 }
+    if !visible {
+        v.spacer("$key-space", width, .Hug)
+        return
+    }
     let fill = toolbar_action_style(pa, mut v)
-    let ink = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, style: fill, align: .Center, justify: .Center,
+    let ink = v.style(ui.Style { color: .Some(color(pa.title)), font })
+    v.row(key, ui.Box { w: width, h: .Fixed { pt: 32.0 }, style: fill, align: .Center, justify: .Center,
         gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
         v.on_click(move action)
         v.describe_label(label)
@@ -122,7 +128,7 @@ priv fn chrome_toolbar(s: Editor, mut v: ui.View<Action>) {
             if !compact { v.text_box("prompt", if wide { "Find a command" } else { "Commands" }, .Hug, .Hug, text) }
         }
         v.spacer("right", .Fill, .Hug)
-        if s.doc.dirty && !s.merge.open { toolbar_action(mut v, "save", "Save", "save", pa, .Save) }
+        toolbar_action(mut v, "save", "Save", "save", pa, .Save, s.doc.dirty && !s.merge.open)
         let theme_in_settings = s.settings.open && settings_theme_match(s.settings, pa)
         if !theme_in_settings && compact {
             let neutral = toolbar_action_style(pa, mut v)
@@ -132,6 +138,8 @@ priv fn chrome_toolbar(s: Editor, mut v: ui.View<Action>) {
                 serum_icon(mut v, "theme", "contrast", 17.0, pa.title)
             }
         } else if !theme_in_settings { theme_button(pa, s, mut v) }
+        else if compact { v.spacer("theme-space", .Fixed { pt: 36.0 }, .Hug) }
+        else { toolbar_action(mut v, "theme-button", "Theme", "contrast", pa, .Theme(.Toggle), false) }
         toolbar_action(mut v, "run", "Run", "run", pa, .Run(.Review))
         v.describe_click_label("Review workspace run")
     }
@@ -151,9 +159,10 @@ priv fn chrome_rail_button(s: Editor, mut v: ui.View<Action>, icon: str, label: 
 
 priv fn chrome_rail(s: Editor, mut v: ui.View<Action>) {
     let surface = v.style(ui.Style { bg: .Some(color(s.themes.active.rail)) })
+    let sidebar_visible = explorer_visible(s, v.width())
     v.col("activity", ui.Box { w: .Fixed { pt: 52.0 }, h: .Fill, gap: 4.0, style: surface, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
-        chrome_rail_button(s, mut v, "files", "Toggle explorer", s.show_explorer && !s.scm.open, .ToggleExplorer)
-        chrome_rail_button(s, mut v, "branch", "Source Control", s.show_explorer && s.scm.open, .Scm(.Refresh))
+        chrome_rail_button(s, mut v, "files", "Toggle explorer", sidebar_visible && !s.scm.open, .ToggleExplorer)
+        chrome_rail_button(s, mut v, "branch", "Source Control", sidebar_visible && s.scm.open, .Scm(.Refresh))
         chrome_rail_button(s, mut v, "search", "Find a file", false, .Command(.Files))
         chrome_rail_button(s, mut v, "terminal", "Toggle terminal", s.terminal.open, .Terminal(.Toggle))
         v.spacer("space", .Hug, .Fill)
