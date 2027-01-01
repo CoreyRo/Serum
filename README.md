@@ -48,6 +48,8 @@ With no argument, Serum opens the current folder. On Linux, use `serum --help` t
 
 ### Your first edit
 
+In a narrow window, the editor starts with the project browser collapsed. Use the Explorer button or **Ctrl+B** to show it. Serum remembers separate choices for narrow and wide windows during the session.
+
 Choose a file in the browser. Press **Enter** to split a line or **Backspace** at the start of a line to join it to the previous one. Move with **↑** and **↓** or jump with **Page Up** and **Page Down**. Press **Ctrl+S** or select **Save** to write the file. Open another file in its own tab to switch between drafts. Closing a tab or the window prompts you to review unsaved edits.
 
 | What you want to do | Where to start |
