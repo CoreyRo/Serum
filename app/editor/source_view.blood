@@ -5,7 +5,7 @@ priv fn source_container(s: Editor) -> str {
 }
 
 priv fn source_scope(s: Editor) -> ui.Id {
-    ui.key("serum").child("desktop").child("panes").child("source").child(source_container(s)).child("editor")
+    ui.key("serum").child("desktop").child("panes").child("source").child(source_container(s)).child("document-surface").child("editor")
 }
 
 priv fn source_sync(mut s: Editor, mut runner: ui.app.Runner<Window, Action>) -> bool needs { std.sys.Fs } {
@@ -64,11 +64,11 @@ priv fn source_keys(i: u64, count: u64, line: ui.TextField, parent: ui.Id, mut v
     v.on_key(.PageDown, ui.Mods {}, .Jump(std.num.min(i+100, count-1), parent))
 }
 
-priv fn source_minimap(pa: SerumTheme, s: Editor, parent: ui.Id, mut v: ui.View<Action>) {
+priv fn source_minimap(pa: SerumTheme, background: u32, s: Editor, parent: ui.Id, mut v: ui.View<Action>) {
     let count = s.fields.len()
     let rows = std.num.min(count, 108)
     let rules = source_syntax(s.doc.path)
-    let rail = v.style(ui.Style { bg: .Some(color(pa.rail)), clip_children: true })
+    let rail = v.style(ui.Style { bg: .Some(color(background)), clip_children: true })
     let selected = v.style(ui.Style { bg: .Some(color(pa.selected)) })
     v.col("minimap", ui.Box { w: .Fixed { pt: 92.0 }, h: .Fill, style: rail }) { mut v =>
         for n in 0..rows {
@@ -107,12 +107,28 @@ priv fn source_minimap(pa: SerumTheme, s: Editor, parent: ui.Id, mut v: ui.View<
 
 priv fn source_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
     let p = s.settings.prefs
+    let gutter: f32 = if p.line_numbers { (7.5 + p.font_size.to_f32() * 3.25).to_u64().to_f32() } else { 0.0 }
+    let background = if pa.bg == 0x1e1e1e { 0x111113u32 } else { pa.bg }
+    let surface = v.style(ui.Style { bg: .Some(color(background)) })
+    v.stack("document-surface", ui.Box { w: .Fill, h: .Fill, style: surface }) { mut v =>
+        source_document(pa, s, background, gutter, mut v)
+        if gutter > 0.0 && !s.fields.is_empty() {
+            let rule = v.style(ui.Style { bg: .Some(color(pa.line)) })
+            v.row("gutter", ui.Box { w: .Hug, h: .Fill, pad: ui.Insets { left: gutter-1.0 } }) { mut v =>
+                v.rect("rule", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: rule })
+            }
+        }
+    }
+    language_view(s, pa, mut v)
+}
+
+priv fn source_document(pa: SerumTheme, s: Editor, background: u32, gutter: f32, mut v: ui.View<Action>) {
+    let p = s.settings.prefs
     let size = p.font_size.to_f32()
     let height = p.line_height.to_f32()
     let font = ui.Font.sized(size, p.font)
-    let gutter: f32 = if p.line_numbers { 7.0 + size * 3.25 } else { 0.0 }
     let inset = ui.Insets { left: gutter + 14.0, top: 2.0, bottom: 2.0, right: 4.0 }
-    let active = v.style(ui.Style { bg: .Some(color(serum_mix(pa.bg, pa.selected, 0.42))), clip_children: true })
+    let active = v.style(ui.Style { bg: .Some(color(serum_mix(background, pa.selected, 0.42))), clip_children: true })
     let clipped = v.style(ui.Style { clip_children: true })
     let rule = v.style(ui.Style { bg: .Some(color(chrome_edge(pa))) })
     let plain = v.style(ui.Style { color: .Some(color(pa.text)), font })
@@ -143,7 +159,7 @@ priv fn source_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
         let tokens = source_page(s, first, end)
         v.scroll("page-${s.page}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if s.fields.len() > 100 {
-                v.row("pages", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+                v.row("pages", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets { left: gutter+8.0, right: 8.0, top: 4.0, bottom: 4.0 } }) { mut v =>
                     if first > 0 { v.button_box("prev", "Previous", .Hug, .Hug, button, .Jump(first-100, parent)) }
                     v.text_box("range", "Lines ${first+1}–$end", .Hug, .Hug, muted)
                     if end < s.fields.len() { v.button_box("next", "Next", .Hug, .Hug, button, .Jump(end, parent)) }
@@ -152,7 +168,9 @@ priv fn source_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
             let hi: u64 = 0
             while hi < s.merge.plan.hunks.len() && s.merge.plan.hunks[hi].end_line < first { hi += 1 }
             if !s.merge.open && !s.merge.plan.valid {
-                v.button_box("merge-invalid", "Inspect conflict markers", .Hug, .Hug, button, .Merge(.Open(s.merge.generation, 0, false)))
+                v.row("invalid-actions", ui.Box { pad: ui.Insets { left: gutter+6.0 } }) { mut v =>
+                    v.button_box("merge-invalid", "Inspect conflict markers", .Hug, .Hug, button, .Merge(.Open(s.merge.generation, 0, false)))
+                }
             }
             for i in first..end {
                 while hi < s.merge.plan.hunks.len() && s.merge.plan.hunks[hi].end_line < i { hi += 1 }
@@ -162,10 +180,10 @@ priv fn source_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
                 let band = ui.Box { h: .Fixed { pt: height }, w: .Fill, style: if current { active } else { clipped } }
                 if !s.merge.open && hi < s.merge.plan.hunks.len() {
                     let h = s.merge.plan.hunks[hi]
-                    if i == h.start_line { merge_inline(s, hi, h.start, button, mut v) }
+                    if i == h.start_line { merge_inline(s, hi, h.start, gutter, button, mut v) }
                     if i >= h.start_line && i <= h.end_line {
                         let tint: u32 = if h.has_base && i >= h.base_line && i < h.divider_line { pa.warning } else if i < h.divider_line { 0x3888db } else { 0x359864 }
-                        band.style = v.style(ui.Style { bg: .Some(color(serum_mix(pa.bg, tint, 0.22))), clip_children: true })
+                        band.style = v.style(ui.Style { bg: .Some(color(serum_mix(background, tint, 0.22))), clip_children: true })
                     }
                 }
                 // Keep code directly under row-$i so focus survives every redraw.
@@ -174,8 +192,7 @@ priv fn source_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
                     v.row("paint", ui.Box { h: .Fill, align: .Center, gap: 0.0 }) { mut v =>
                         if p.line_numbers {
                             v.text_box("number", "${i+1}", .Fixed { pt: gutter-7.0 }, .Hug, if current { current_number } else { numbers })
-                            v.spacer("gap", .Fixed { pt: 6.0 }, .Fill)
-                            v.spacer_styled("gutter-rule", .Fixed { pt: 1.0 }, .Fill, rule)
+                            v.spacer("gap", .Fixed { pt: 7.0 }, .Fill)
                         }
                         if !direct {
                             v.row("tokens", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 2.0) }) { mut v =>
@@ -212,16 +229,15 @@ priv fn source_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
         }
         if wide {
             v.spacer_styled("minimap-rule", .Fixed { pt: 1.0 }, .Fill, rule)
-            source_minimap(pa, s, parent, mut v)
+            source_minimap(pa, background, s, parent, mut v)
         }
     }
-    language_view(s, pa, mut v)
 }
 
 
-priv fn merge_inline(s: Editor, i: u64, start: u64, button: ui.StyleId, mut v: ui.View<Action>) {
+priv fn merge_inline(s: Editor, i: u64, start: u64, gutter: f32, button: ui.StyleId, mut v: ui.View<Action>) {
     let g = s.merge.generation
-    v.col("conflict-$i", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(6.0, 3.0) }) { mut v =>
+    v.col("conflict-$i", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { left: gutter+6.0, right: 6.0, top: 3.0, bottom: 3.0 } }) { mut v =>
         v.row("choices", ui.Box { gap: 4.0 }) { mut v =>
             v.button_box("current", "Current", .Hug, .Hug, button, .Merge(.Inline(g, start, "current")))
             v.button_box("incoming", "Incoming", .Hug, .Hug, button, .Merge(.Inline(g, start, "incoming")))
