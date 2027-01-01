@@ -1,0 +1,227 @@
+namespace serumapp
+
+priv fn reference_same(hit: serum.LanguageHit, location: CompilerLocation) -> bool {
+    location.uri == compiler_uri(hit.path) && location.range.start.line == hit.line &&
+        location.range.end.line == hit.line && location.range.start.character == hit.column &&
+        location.range.end.character == hit.column+hit.name.len()
+}
+
+priv fn reference_fallback(mut s: Editor) {
+    s.language.verified = false
+    s.language.basis.clear()
+    s.language.workspace_basis.clear()
+    if s.language.mode == "Rename Symbol" {
+        s.language.rows.clear()
+        s.language.hint = "Rename requires a complete, compiler-resolved workspace symbol."
+    } else {
+        s.language.hint = "Identifier matches. The compiler could not verify all locations."
+    }
+    s.status = s.language.hint.clone()
+}
+
+priv fn reference_accept(mut s: Editor, origin: serum.LanguageHit, info: CompilerInsight) {
+    let target = info.location.clone()
+    // A declaration may have no definition reply for its own span.
+    if target.is_none() && !origin.kind.is_empty() {
+        for i in 0..s.language.rows.len() {
+            if info.definitions.get_view(i) is .Some(loc) && reference_same(origin, loc) { target = .Some(loc.to_owned()); break }
+        }
+    }
+    let .Some(location) = target else { reference_fallback(mut s); return }
+    let .Some(decl) = compiler_target(s, location, origin.name) else { reference_fallback(mut s); return }
+    let rows: Vec<serum.LanguageHit> = []
+    for i in 0..s.language.rows.len() {
+        let hit = s.language.rows[i]
+        if reference_same(hit, location) { rows.push(hit.clone()); continue }
+        let .Some(other) = info.definitions.get_view(i) else { reference_fallback(mut s); return }
+        if reference_same(decl, other) { rows.push(hit.clone()) }
+    }
+    if s.language.mode == "Rename Symbol" && (decl.kind != "fn" || decl.name == "main" || decl.signature.contains("extern ") || !rows.any { hit => reference_same(hit, location) }) {
+        reference_fallback(mut s)
+        return
+    }
+    s.language.rows = move rows
+    s.language.verified = true
+}
+
+// A rename is staged in editor drafts. Disk writes use the ordinary Save action.
+priv fn reference_document(s: Editor, path: str) -> Option<serum.Document> needs { std.sys.Fs } {
+    let .Some(disk) = serum.project_read(s.root, path) else { return .None }
+    if path == s.doc.path { return if disk == s.doc.original { .Some(s.doc.clone()) } else { .None } }
+    if s.tabs.parked.get_view(path) is .Some(tab) {
+        return if disk == tab.doc.original { .Some(tab.doc.clone()) } else { .None }
+    }
+    if !serum.line_issue(disk).is_empty() { return .None }
+    .Some(serum.document(path, disk))
+}
+
+// Include manifests and sources without identifier matches. Changes to namespace,
+// dependency, or binding context can invalidate a preview without moving any hit.
+priv fn reference_workspace(s: Editor, index: serum.WorkspaceIndex) -> Option<Vec<CompilerBuffer>> needs { std.sys.Fs } {
+    let docs: Vec<CompilerBuffer> = []
+    let bytes: u64 = 0
+    for path in index.files {
+        if existing_file_tab(s,path) is .Some(i) && s.tabs.order[i] != path { return .None }
+        let .Some(text) = serum.project_read(s.root,path) else { return .None }
+        let content = if path == s.doc.path { serum.document_text(s.doc) }
+            else if s.tabs.parked.get_view(path) is .Some(tab) { serum.document_text(tab.doc) } else { text.clone() }
+        bytes += text.len()+content.len()
+        if bytes > 16777216 { return .None }
+        docs.push(CompilerBuffer { path: path.clone(), text: text.clone() })
+        if content != text { docs.push(CompilerBuffer { path: path.clone(), text: move content }) }
+    }
+    .Some(move docs)
+}
+
+priv fn reference_unchanged(before: [CompilerBuffer], after: [CompilerBuffer]) -> bool {
+    if before.len() != after.len() { return false }
+    for i in 0..before.len() { if before[i].path != after[i].path || before[i].text != after[i].text { return false } }
+    true
+}
+
+priv fn reference_fields(mut fields: Vec<ui.TextField>, doc: serum.Document) {
+    if fields.is_empty() {
+        for line in doc.lines { fields.push(ui.TextField { value: line.clone() }) }
+        return
+    }
+    for i in 0..doc.lines.len() {
+        if fields[i].value == doc.lines[i] { continue }
+        let previous = fields[i].selection
+        fields[i].select_all()
+        let _ = fields[i].paste(doc.lines[i])
+        fields[i].select(previous.anchor,previous.caret)
+    }
+}
+
+priv fn reference_valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 128 || name == "_" { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || i > 0 && source_digit(c)) { return false }
+    }
+    // Blood 0.0.30 reserved spellings, primitive types, and the discard pattern.
+    let reserved = " namespace priv fn struct enum const test requires ensures view mut move let if else match loop for recur continue while return break region self Self true false assert fail try provide scope fork all race quote race_ok with_timeout dyn buf simd String Substring is as in where from needs fails catch extern service layer bundle default trait impl type linear defer copy errdefer shareable pub prop bool str char u8 u16 u32 u64 i8 i16 i32 i64 f32 f64 "
+    !reserved.contains(" $name ")
+}
+
+// Re-resolve every edited occurrence in the proposed buffers. This also rejects
+// names that collide with imports or otherwise change binding after the edit.
+priv fn reference_proposal_verified(job: CompilerQuery, info: CompilerInsight) -> bool {
+    let confirmed = false
+    for i in 0..job.candidates.len() {
+        let hit = job.candidates[i]
+        if info.definitions.get_view(i) is .Some(target) {
+            if !reference_same(job.hit, target) { return false }
+            confirmed = true
+        } else if hit.path != job.hit.path || hit.line != job.hit.line || hit.column != job.hit.column { return false }
+    }
+    confirmed
+}
+
+priv fn reference_propose(mut s: Editor, staged: [serum.Document]) {
+    let .Some(origin) = serum.language_hit_at(s.language.index, s.doc.path, s.active_line, s.language.caret) else { return }
+    let job = CompilerQuery { ticket: s.language.ticket+1, root: s.root.clone(), hit: origin.clone(), docs: s.language.basis.clone() }
+    for i in 0..job.docs.len() {
+        for doc in staged { if doc.path == job.docs[i].path { job.docs[i].text = serum.document_text(doc); break } }
+    }
+    let old = s.language.prefix
+    let name = s.language.rename
+    for hit in s.language.rows {
+        let earlier: u64 = 0
+        for other in s.language.rows {
+            if other.path == hit.path && other.line == hit.line && other.column < hit.column { earlier += 1 }
+        }
+        let renamed = serum.LanguageHit { name: name.clone(), column: hit.column-earlier*old.len()+earlier*name.len(), ..hit.clone() }
+        if hit.kind == "fn" { job.hit = renamed.clone() }
+        job.candidates.push(move renamed)
+    }
+    s.language.ticket = job.ticket
+    s.language.generation += 1
+    s.language.pending = .Some(CompilerFocus { hit: origin.clone(), hover: false })
+    s.language.proposal = .Some(move job)
+}
+
+priv fn reference_apply(mut s: Editor, confirmed: bool = false) needs { std.sys.Fs } {
+    if !s.language.verified || s.language.rows.is_empty() { return }
+    let name = s.language.rename
+    if !reference_valid_name(name) || name == s.language.prefix {
+        s.status = "Enter a new Blood function identifier."
+        return
+    }
+    let fresh = serum.language_index(s.root, [])
+    for path in s.tabs.order {
+        if s.tabs.parked.get_view(path) is .Some(tab) && tab.doc.dirty { serum.language_replace_draft(mut fresh, tab.doc) }
+    }
+    serum.language_replace_draft(mut fresh, s.doc)
+    let .Some(current) = reference_workspace(s,fresh) else { s.status = "Cannot verify workspace files."; return }
+    if !reference_unchanged(s.language.workspace_basis,current) {
+        s.status = "Workspace sources or manifests changed. Preview the rename again."
+        return
+    }
+    let old = s.language.prefix
+    let before = serum.language_references(s.language.index, old)
+    let after = serum.language_references(fresh, old)
+    let stale = before.len() != after.len()
+    for i in 0..std.num.min(before.len(),after.len()) {
+        let a = before[i]
+        let b = after[i]
+        if a.path != b.path || a.line != b.line || a.column != b.column || a.kind != b.kind { stale = true; break }
+    }
+    if fresh.truncated || stale {
+        s.status = "Workspace references changed. Preview the rename again."
+        return
+    }
+    for hit in fresh.hits {
+        if hit.name == name || hit.name == "r#$name" || hit.name == "r#$old" || old.starts_with("r#") {
+            s.status = "The name conflicts with a workspace identifier or an escaped spelling."
+            return
+        }
+    }
+    let staged: Vec<serum.Document> = []
+    let additions: u64 = 0
+    for buf in s.language.basis {
+        let .Some(doc) = reference_document(s, buf.path) else { s.status = "A source file changed. Preview the rename again."; return }
+        if serum.document_text(doc) != buf.text { s.status = "A draft changed. Preview the rename again."; return }
+        let changed = false
+        for j in 0..s.language.rows.len() {
+            let hit = s.language.rows[s.language.rows.len()-j-1]
+            if hit.path != buf.path { continue }
+            if hit.line >= doc.lines.len() || serum.language_word(doc.lines[hit.line], hit.column) != old ||
+                !source_at(doc.lines[hit.line], hit.column, old) ||
+                serum.edit_document(mut doc, hit.line, hit.column, hit.line, hit.column+old.len(), name).is_none() {
+                s.status = "A source span changed. Preview the rename again."
+                return
+            }
+            changed = true
+        }
+        if changed {
+            if tab_index(s, doc.path).is_none() && doc.path != s.doc.path { additions += 1 }
+            let issue = serum.text_issue(serum.document_text(doc))
+            if !issue.is_empty() { s.status = move issue; return }
+            staged.push(move doc)
+        }
+    }
+    if additions+s.tabs.order.len() > DOCUMENT_TAB_LIMIT { s.status = DOCUMENT_TAB_LIMIT_MESSAGE; return }
+    if !confirmed { reference_propose(mut s, staged); return }
+    let original = s.doc.path.clone()
+    let count = staged.len()
+    for doc in staged {
+        if doc.path == original {
+            merge_record(mut s.merge_history,serum.document_text(s.doc),serum.document_text(doc))
+            reference_fields(mut s.fields,doc)
+            s.doc = doc.clone()
+        } else {
+            let path = doc.path.clone()
+            let tab = s.tabs.parked.remove(path) ?? ParkedTab { doc: serum.document(path,doc.original), fields: [], page: 0, active_line: 0, status: "" }
+            merge_record(mut tab.history,serum.document_text(tab.doc),serum.document_text(doc))
+            reference_fields(mut tab.fields,doc)
+            tab.doc = doc.clone()
+            if !s.tabs.order.contains(path) { s.tabs.order.push(path.clone()) }
+            let _ = s.tabs.parked.insert(path, move tab)
+        }
+    }
+    s.source_epoch += 1
+    merge_rescan(mut s)
+    language_clear(mut s.language)
+    s.status = "Renamed in $count draft(s). Review and save the changed tabs."
+}

@@ -5,6 +5,7 @@ priv struct CompilerQuery {
     root: str
     hit: serum.LanguageHit
     docs: Vec<CompilerBuffer> = []
+    candidates: Vec<serum.LanguageHit> = []
 }
 
 priv struct CompilerAnswer { ticket: u64, insight: CompilerInsight }
@@ -14,7 +15,7 @@ priv fn compiler_worker(requests: std.sync.Channel<CompilerQuery>, replies: std.
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     while !requests.is_closed() && !replies.is_closed() {
         let .Ok(query) = try requests.recv() else { return }
-        let insight = compiler_lookup(query.root, query.docs, query.hit)
+        let insight = compiler_lookup(query.root, query.docs, query.hit, query.candidates)
         if replies.try_send(CompilerAnswer { ticket: query.ticket, insight: move insight }).is_err() { return }
     }
 }
@@ -64,6 +65,17 @@ priv fn compiler_accept(mut s: Editor, answer: CompilerAnswer, mut cmds: ui.Cmds
     // Replace the lexical list atomically. Clicks from a previous view cannot
     // pick a different target after the compiler narrows the candidates.
     s.language.generation += 1
+    if s.language.proposal is .Some(proposal) {
+        let valid = reference_proposal_verified(proposal, info)
+        s.language.proposal = .None
+        if valid { reference_apply(mut s, true) }
+        else { s.status = "Blood could not verify that the renamed uses still resolve to this declaration." }
+        return
+    }
+    if s.language.mode == "References" || s.language.mode == "Rename Symbol" {
+        reference_accept(mut s, query.hit, info)
+        return
+    }
     if resolved is .Some(hit) { s.language.rows = [hit.clone()] }
     if s.language.mode == "Symbol info" && !info.signature.is_empty() {
         let row = if resolved is .Some(hit) { hit.clone() } else { query.hit.clone() }
@@ -97,17 +109,39 @@ priv fn compiler_tick(mut s: Editor, requests: std.sync.Channel<CompilerQuery>, 
         s.language.pending = .Some(CompilerFocus { delay: query.delay-1, ..query.clone() })
         return
     }
+    if s.language.proposal is .Some(proposed) {
+        if requests.try_send(proposed.clone()).is_ok() {
+            s.language.pending = .Some(CompilerFocus { sent: true, ..query.clone() })
+        }
+        return
+    }
     let job = CompilerQuery { ticket: s.language.ticket, root: s.root.clone(), hit: query.hit.clone() }
     let remaining = COMPILER_INPUT_LIMIT
     let available = false
     if language_enabled(s) && s.doc.path == query.hit.path && s.doc.path.ends_with(".blood") &&
         s.root == s.language.root && s.source_epoch == s.language.epoch && s.merge.generation == s.language.version {
+        if s.language.mode == "References" || s.language.mode == "Rename Symbol" {
+            job.candidates = s.language.rows.clone()
+        }
         for path in s.tabs.order {
             if path != s.doc.path && path.ends_with(".blood") && s.tabs.parked.get_view(path) is .Some(tab) && tab.doc.dirty {
                 if !compiler_snapshot(mut job, tab.doc, mut remaining) { remaining = 0; break }
             }
         }
         available = compiler_snapshot(mut job, s.doc, mut remaining)
+        let loaded = Set.new<str>()
+        for buf in job.docs { let _ = loaded.insert(buf.path.clone()) }
+        for hit in job.candidates {
+            if !available || !loaded.insert(hit.path.clone()) { continue }
+            let .Some(text) = serum.project_read(s.root, hit.path) else { available = false; break }
+            available = compiler_snapshot(mut job, serum.document(hit.path, text), mut remaining)
+        }
+        if available && s.language.mode == "Rename Symbol" {
+            if reference_workspace(s, s.language.index) is .Some(snapshot) {
+                s.language.basis = job.docs.clone()
+                s.language.workspace_basis = move snapshot
+            } else { available = false }
+        }
     }
     if !available {
         let fallback = CompilerAnswer { ticket: job.ticket, insight: CompilerInsight {} }

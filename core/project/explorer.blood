@@ -25,22 +25,27 @@ pub fn project_order(a: ProjectFile, b: ProjectFile) -> Ordering {
 }
 
 pub fn project_list(root: str, folder: str) -> Vec<ProjectFile> needs { std.sys.Fs } {
+    project_list_checked(root,folder) ?? []
+}
+
+priv fn project_list_checked(root: str, folder: str) -> Option<Vec<ProjectFile>> needs { std.sys.Fs } {
     let files: Vec<ProjectFile> = []
     let base = project_path(folder)
-    if !project_allowed(project_path(root), base, true) { return files }
+    if !project_allowed(project_path(root), base, true) { return .None }
     let relative = project_path(std.path.relative(root, base))
     let at_root = relative.is_empty() || relative == "."
     if !at_root {
         let first = relative.split("/")[0]
         let directory = if std.path.host_flavor() is .Windows { std.text.ascii_lower_str(first) } else { first.clone() }
-        if resource_staging_name(directory) { return files }
+        if resource_staging_name(directory) { return .Some([]) }
     }
-    for entry in std.sys.Fs.list(base) ?? [] {
+    let .Ok(entries) = try std.sys.Fs.list(base) else { return .None }
+    for entry in entries {
         if !project_component(entry.name, (std.path.host_flavor() is .Windows)) || (entry.kind != .Dir && entry.kind != .File) { continue }
         if at_root && entry.kind == .Dir && resource_staging_name(entry.name) { continue }
         let path = project_path(std.path.join(base, entry.name))
         files.push(ProjectFile { name: entry.name.clone(), path, dir: entry.kind == .Dir })
     }
     files.sort_by(project_order)
-    files
+    .Some(move files)
 }

@@ -92,6 +92,13 @@ priv fn language_view(s: Editor, pa: SerumTheme, mut v: ui.View<Action>) {
             if first+4 < count { v.button_box("more", "Next", .Hug, .Hug, button, .Language(.Page(g, true))) }
             v.button_box("close", "Close", .Hug, .Hug, button, .Language(.Dismiss))
         }
+        if lang.mode == "Rename Symbol" && lang.verified {
+            v.row("rename", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                v.field("name", "New symbol name", lang.rename, ui.FieldSpec { style: text, h: .Fixed { pt: 30.0 } },
+                    { move name => Action.Language(.RenameInput(g, move name)) })
+                v.button_box("apply", "Apply to drafts", .Hug, .Fixed { pt: 30.0 }, button, .Language(.ApplyRename(g)))
+            }
+        }
         for i in first..std.num.min(first+4, count) {
             if lang.mode == "Diagnostics" {
                 let issue = lang.issues[i]

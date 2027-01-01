@@ -17,7 +17,7 @@ priv fn menu_rows(name: str) -> Vec<str> {
         "Menus" => menu_titles()
         "File" => ["New File", "New Window", "-", "Open File…", "Open Folder…", "Open Recent", "-", "Save", "Save As…", "Save All", "-", "Auto Save", "Preferences", "-", "Close Editor", "Close Window"]
         "Preferences" => ["Settings…", "Keyboard Shortcuts", "User Snippets…", "-", "Themes"]
-        "Edit" => ["Undo", "Redo", "-", "Cut", "Copy", "Paste", "-", "Duplicate Line"]
+        "Edit" => ["Undo", "Redo", "-", "Cut", "Copy", "Paste", "-", "Duplicate Line", "Rename Symbol"]
         "Selection" => ["Select Line", "Collapse Selection"]
         "View" => ["Command Palette…", "Explorer", "Terminal Panel", "-", "Themes", "Toggle Full Screen"]
         "Go" => ["Open File…", "-", "First Line", "Last Line", "-", "Go to Definition", "Find References", "Show Symbol Info", "Show Suggestions", "Show Diagnostics"]
@@ -41,7 +41,7 @@ priv fn menu_keycap(label: str) -> str {
 priv fn menu_available(s: Editor, label: str) -> bool {
     match label {
         "File" | "Edit" | "Selection" | "View" | "Go" | "Run" | "Terminal" | "Help" => true
-        "Go to Definition" | "Find References" | "Show Symbol Info" | "Show Suggestions" | "Show Diagnostics" => language_enabled(s)
+        "Rename Symbol" | "Go to Definition" | "Find References" | "Show Symbol Info" | "Show Suggestions" | "Show Diagnostics" => language_enabled(s)
         "Save" => s.doc.dirty && !s.doc.path.is_empty()
         "New Terminal" => !s.terminal.active
         "Stop Terminal" | "Clear Terminal" => s.terminal.active
@@ -113,7 +113,7 @@ priv fn menu_update(mut s: Editor, move a: MenuAction, mut cmds: ui.Cmds<Action>
             match label {
                 "New File" => cmds.send(.File(.New))
                 "Open Folder…" => cmds.send(.File(.Folder))
-                "Go to Definition" | "Find References" | "Show Symbol Info" | "Show Suggestions" | "Show Diagnostics" => cmds.send(.Language(.Request(label.clone())))
+                "Rename Symbol" | "Go to Definition" | "Find References" | "Show Symbol Info" | "Show Suggestions" | "Show Diagnostics" => cmds.send(.Language(.Request(label.clone())))
                 "Run Project" => cmds.send(.Run(.Review))
                 "Copy" | "Cut" | "Paste" => {
                     let f = s.fields[line]

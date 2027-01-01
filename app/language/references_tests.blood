@@ -1,0 +1,106 @@
+namespace serumapp
+
+test "Serum workspace rename verifies cross-file identity and stages drafts without writing to disk" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("serum-rename")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = serum.project_path(tmp.path())
+        let library = serum.project_path(tmp.join("library.blood")?)
+        let caller = serum.project_path(tmp.join("main.blood")?)
+        std.sys.Fs.write_atomic(tmp.join("package.blood")?, "Package { name: \"study\", version: \"0.1.0\" }")?
+        let a = "namespace study\r\npub fn grow(value: u64) -> u64 { value }\r\n"
+        let untouched = serum.project_path(tmp.join("untouched.blood")?)
+        std.sys.Fs.write_atomic(untouched, "namespace study\n// unrelated")?
+        let b = "namespace study\npub fn use_it() -> u64 { grow(3) + grow(4) }\n// grow\n"
+        std.sys.Fs.write_atomic(library,a)?
+        std.sys.Fs.write_atomic(caller,b)?
+        let s = Editor { root: root.clone(), folder: root.clone(), doc: serum.document("", "") }
+        open_editor_path(mut s, caller)
+        s.language.compiler = true
+        s.active_line = 1
+        let pos = s.doc.lines[1].find("grow")?
+        s.fields[1].select(pos,pos)
+        let cmds = ui.Cmds.new<Action>()
+        language_update(mut s,.Request("Rename Symbol"),mut cmds)
+        assert s.language.rows.len() == 3 && s.language.pending.is_some()
+        let requests = std.sync.Channel.new<CompilerQuery>(1)
+        let replies = std.sync.Channel.new<CompilerAnswer>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        compiler_tick(mut s,requests,replies,mut cmds)
+        let assert .Ok(job) = requests.try_recv()
+        let answer = compiler_lookup(job.root,job.docs,job.hit,job.candidates)
+        compiler_accept(mut s, CompilerAnswer { ticket: job.ticket, insight: move answer }, mut cmds)
+        assert s.language.verified && s.language.rows.len() == 3
+        let g = s.language.generation
+        language_update(mut s,.RenameInput(g,"use_it"),mut cmds)
+        language_update(mut s,.ApplyRename(g),mut cmds)
+        assert !s.doc.dirty && s.tabs.order.len() == 1
+        language_update(mut s,.RenameInput(g,"expand"),mut cmds)
+        std.sys.Fs.write_atomic(library,"${a}// external change")?
+        language_update(mut s,.ApplyRename(g),mut cmds)
+        assert !s.doc.dirty && s.tabs.order.len() == 1
+        std.sys.Fs.write_atomic(library,a)?
+        std.sys.Fs.write_atomic(untouched, "namespace other\n// unrelated")?
+        language_update(mut s,.ApplyRename(g),mut cmds)
+        assert !s.doc.dirty && s.language.proposal.is_none()
+        std.sys.Fs.write_atomic(untouched, "namespace study\n// unrelated")?
+        std.sys.Fs.write_atomic(tmp.join("package.blood")?, "Package { name: \"other\", version: \"0.1.0\" }")?
+        language_update(mut s,.ApplyRename(g),mut cmds)
+        assert !s.doc.dirty && s.language.proposal.is_none()
+        std.sys.Fs.write_atomic(tmp.join("package.blood")?, "Package { name: \"study\", version: \"0.1.0\" }")?
+        language_update(mut s,.ApplyRename(g),mut cmds)
+        assert !s.doc.dirty && s.language.proposal.is_some()
+        compiler_tick(mut s,requests,replies,mut cmds)
+        let assert .Ok(proposed) = requests.try_recv()
+        let checked = compiler_lookup(proposed.root,proposed.docs,proposed.hit,proposed.candidates)
+        compiler_accept(mut s, CompilerAnswer { ticket: proposed.ticket, insight: move checked }, mut cmds)
+        assert s.doc.path == caller && s.doc.dirty && s.doc.lines[1].contains("expand(3) + expand(4)")
+        assert s.doc.lines[2] == "// grow" && std.sys.Fs.read_text(caller)? == b
+        resume_tab(mut s,library)
+        assert s.doc.dirty && serum.document_text(s.doc) == a.replace("grow","expand")
+        assert std.sys.Fs.read_text(library)? == a
+        assert merge_can_replay(s.merge_history,serum.document_text(s.doc),false)
+    }
+}
+
+test "Serum workspace references separate same-spelling definitions and decline incomplete rename" {
+    let lib = serum.LanguageHit { path: "/p/a.blood", name: "read", line: 1, column: 5, kind: "fn", signature: "fn read()" }
+    let other = serum.LanguageHit { path: "/p/b.blood", ..lib.clone() }
+    let use1 = serum.LanguageHit { line: 2, kind: "", ..lib.clone() }
+    let use2 = serum.LanguageHit { line: 2, kind: "", ..other.clone() }
+    let s = source_fixture("/p/a.blood", "namespace a\n  fn read()\n     read()")
+    s.language.index.hits = [lib.clone(),use1.clone(),other.clone(),move use2]
+    s.language.mode = "References"
+    s.language.rows = s.language.index.hits.clone()
+    let range = CompilerRange { start: CompilerPosition { line: 1, character: 5 }, end: CompilerPosition { line: 1, character: 9 } }
+    let a = CompilerLocation { uri: compiler_uri(lib.path), range }
+    let b = CompilerLocation { uri: compiler_uri(other.path), range }
+    let info = CompilerInsight { location: .Some(a.clone()) }
+    let _ = info.definitions.insert(1,a.clone())
+    let _ = info.definitions.insert(2,b.clone())
+    let _ = info.definitions.insert(3,b.clone())
+    reference_accept(mut s,use1,info)
+    assert s.language.verified && s.language.rows.len() == 2 && s.language.rows[1].path == lib.path
+    s.language.mode = "Rename Symbol"
+    s.language.rows = s.language.index.hits.clone()
+    reference_accept(mut s,use1,CompilerInsight { location: .Some(a) })
+    assert !s.language.verified && s.language.rows.is_empty()
+}
+
+test "Serum workspace refuses reserved names and unexpected compiler rebinding" {
+    for name in ["self", "in", "recur", "_", "has space", "9invalid", "requires", "fn"] {
+        assert !reference_valid_name(name)
+    }
+    assert reference_valid_name("expand")
+    let decl = serum.LanguageHit { path: "/p/lib.blood", name: "expand", line: 1, column: 7, kind: "fn", signature: "" }
+    let call = serum.LanguageHit { line: 2, column: 16, kind: "", ..decl.clone() }
+    let job = CompilerQuery { ticket: 1, root: "/p", hit: decl.clone(), candidates: [decl.clone(),call] }
+    let loc = CompilerLocation { uri: compiler_uri(decl.path), range: CompilerRange { start: CompilerPosition { line: 1, character: 7 }, end: CompilerPosition { line: 1, character: 13 } } }
+    let info = CompilerInsight {}
+    assert !reference_proposal_verified(job,info)
+    let _ = info.definitions.insert(1,loc.clone())
+    assert reference_proposal_verified(job,info)
+    let _ = info.definitions.insert(1,CompilerLocation { uri: "file:///other.blood", ..loc })
+    assert !reference_proposal_verified(job,info)
+}

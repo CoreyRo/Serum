@@ -30,6 +30,13 @@ Imagine a parser test that passes on Linux and fails on Windows. You spot a path
 
 **What happens when you press Ctrl+S?** Serum compares the file on disk with the copy you opened. If they differ, it keeps your draft open and stops the save. Copy your draft before reopening the file, then bring back the edits you want to keep.
 
+### Blood workspace references and rename
+
+Use **Go → Find References** on an identifier. With the pinned Blood compiler available, Serum compares definition locations across workspace files and open drafts. If it cannot verify every match, the status bar identifies the results as identifier matches.
+
+Use **Edit → Rename Symbol** on a workspace function. Review the listed locations, enter an unused identifier and choose **Apply to drafts**. Serum checks the proposed bindings with Blood, opens the changed files as unsaved tabs and preserves their original line endings. Review the changes and use Save in each affected tab. Incomplete indexes, changed files, name conflicts and unsupported declarations leave the drafts untouched. The compiler verification budget is 256 candidate locations and 1 MiB of request input.
+
+
 ## Open a project
 
 After [installing Serum](#install-serum), try either command from the root of this Blood workspace.
