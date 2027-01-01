@@ -23,11 +23,11 @@ priv fn terminal_close_notice(id: u64, screen: str, status: str, replies: std.sy
 
 priv fn terminal_session(move child: pty.Pty, id: u64, command: bool, requests: std.sync.Channel<TerminalRequest>, replies: std.sync.Channel<TerminalNotice>)
     needs { pty.PtySys } {
-    defer child.kill_and_close()
     let term = vt.Terminal.with_config(vt.Config { size: vt.GridSize.new(12, 84), scrollback: .Lines(96) })
     let buf = std.bytes.Bytes.new()
     let dirty = true
     let status = ""
+    let eof = false
     while !requests.is_closed() && !replies.is_closed() {
         if requests.try_recv() is .Ok(request) && request.id == id {
             if request.op is .Stop { status = if command { "Command stopped." } else { "Shell stopped." }; break }
@@ -54,8 +54,7 @@ priv fn terminal_session(move child: pty.Pty, id: u64, command: bool, requests: 
             }
         }
         if count == 0 {
-            let label = if command { "Command" } else { "Shell" }
-            status = if child.try_wait() is .Some(.Exited(code)) { "$label exited with code $code." } else { "$label exited." }
+            eof = true
             break
         }
         term.feed(buf.view_of())
@@ -66,6 +65,14 @@ priv fn terminal_session(move child: pty.Pty, id: u64, command: bool, requests: 
         }
         if !status.is_empty() { break }
         dirty = true
+    }
+    if eof {
+        // The PTY can deliver its last byte before the process publishes its exit status.
+        let result = child.close()
+        let label = if command { "Command" } else { "Shell" }
+        status = if result is .Exited(code) { "$label exited with code $code." } else { "$label exited." }
+    } else {
+        let _ = child.kill_and_close()
     }
     if !replies.is_closed() { terminal_close_notice(id, std.text.trim_end(term.format_plain(96)), status, replies) }
 }

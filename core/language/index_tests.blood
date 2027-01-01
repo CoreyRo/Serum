@@ -1,0 +1,65 @@
+namespace serum
+
+test "language index resolves workspace declarations and current drafts" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/src")?
+        std.sys.Fs.make_dir_all("/work/.git")?
+        std.sys.Fs.make_dir_all("/outside")?
+        std.sys.Fs.write_atomic("/outside/escape.blood", "pub fn escape() {}")?
+        std.sys.Fs.symlink("/outside", "/work/link")?
+        std.sys.Fs.write_atomic("/work/.git/hidden.blood", "pub fn hidden() {}")?
+        std.sys.Fs.write_atomic("/work/readme.md", "pub fn markdown() {}")?
+        std.sys.Fs.write_atomic("/work/src/main.blood", "pub fn start() { drive() }")?
+        std.sys.Fs.write_atomic("/work/lib.blood", "pub fn old() {}")?
+        let draft = document("/work/lib.blood", "// fn fake()\npub fn Device.drive() {}\n// drive drive\nlet s = r#\"drive\nfn ghost()\"#\n")
+        let idx = language_index("/work", [draft])
+        let hits = language_definitions(idx, "drive")
+        assert hits.len() == 1 && hits[0].line == 1 && hits[0].column == 14
+        assert hits[0].signature.starts_with("pub fn Device.drive")
+        assert language_references(idx, "drive").len() == 2
+        assert language_hit_at(idx, "/work/lib.blood", 2, 5).is_none()
+        assert language_hit_at(idx, "/work/lib.blood", 1, 19).is_some()
+        assert language_completions(idx, "dr").len() == 1
+        for absent in ["fake", "ghost", "escape", "hidden", "markdown", "old"] {
+            assert language_definitions(idx, absent).is_empty()
+        }
+        language_replace_draft(mut idx, document("/work/lib.blood", "pub fn replaced() {}"))
+        assert language_definitions(idx, "drive").is_empty()
+        assert language_references(idx, "drive").len() == 1
+        assert language_definitions(idx, "replaced").len() == 1
+        assert language_word("λ drive()", 8) == "drive"
+    }
+}
+
+test "language index caps identifier hits and flags incomplete results" {
+    let doc = document("/work/large.blood", std.text.join(Vec.filled<str>(40000, "item"), " "))
+    let idx = WorkspaceIndex {}
+    language_replace_draft(mut idx, doc)
+    assert idx.truncated && !idx.hits.is_empty() && idx.hits.len() < 40000
+    language_replace_draft(mut idx, document("/work/active.blood", "fn wins() {}"))
+    assert language_definitions(idx, "wins").len() == 1 && idx.hits.len() == 32768
+}
+
+test "language index sees interpolated expressions and skips literal dollars" {
+    let doc = document("/work/strings.blood", "fn run() {}\nlet example = \"$$run $$$$run $${run()} inside\"\nlet plain = b\"$$run\"")
+    let idx = WorkspaceIndex {}
+    language_replace_draft(mut idx, doc)
+    assert language_references(idx, "run").len() == 3
+    assert language_references(idx, "inside").is_empty()
+}
+
+test "language index recovers declarations after an incomplete slash-star expression" {
+    let idx = WorkspaceIndex {}
+    language_replace_draft(mut idx, document("/project/example.blood", "/*\nfn visible() {}\nvisible()"))
+    assert language_definitions(idx, "visible").len() == 1
+    assert language_references(idx, "visible").len() == 2
+}
+
+test "language index preserves escaped identifiers in references completions and hover" {
+    let idx = WorkspaceIndex {}
+    language_replace_draft(mut idx, document("/project/sample.blood", "fn r#type() {}\nr#type()"))
+    assert language_definitions(idx, "r#type").len() == 1 && language_references(idx, "r#type").len() == 2
+    assert language_completions(idx, "r#ty")[0].name == "r#type"
+    assert language_definitions(idx, "r").is_empty() && language_definitions(idx, "type").is_empty()
+    for col in 3..10 { assert language_word("fn r#type()", col) == "r#type" }
+}

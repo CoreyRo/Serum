@@ -43,6 +43,28 @@ priv fn menu_test_draw(s: Editor, mut v: ui.View<Action>) {
     v.stack("app", ui.Box.fill()) { mut v => menu_overlay(s, mut v) }
 }
 
+test "Serum menus keep every full-size heading aligned with its overlay at the compact breakpoint" {
+    let s = menu_test_editor()
+    s.menu = SerumMenu { top: "Edit" }
+    for width in [520.0f32, 557.0] {
+        let scene = ui.Scene.open<Action>(512, width, 360.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, menu_test_draw)
+        let root = ui.key("app").child("serum-menu-overlay")
+        let headers = root.child("headers")
+        if width < 557.0 {
+            assert scene.control(headers.child("compact")).is_some()
+            assert scene.rect_of(headers.child("File")).is_none()
+        } else {
+            let .Some(last) = scene.rect_of(headers.child("Help")) else { assert false; return }
+            assert last.x + last.w <= width - 14.0
+            let .Some(edit) = scene.rect_of(headers.child("Edit")) else { assert false; return }
+            let .Some(panel) = scene.rect_of(root.child("pos-Edit").child("Edit")) else { assert false; return }
+            assert panel.x == edit.x
+        }
+    }
+}
+
 test "Serum menus present the Preferences flyout inside narrow and wide windows" {
     let s = menu_test_editor()
     s.menu = SerumMenu { top: "File", preferences: true }

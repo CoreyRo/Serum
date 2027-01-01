@@ -25,13 +25,13 @@ test "Serum chrome reads a local checkout branch and leaves detached or external
 test "Serum chrome has visible hairlines on light and dark themes" {
     let light = SerumTheme { bg: 0xffffff, rail: 0xfbfbfb, surface: 0xececec,
         line: 0xf9f9f9, text: 0x191919 }
-    assert chrome_edge(SerumTheme {}) == 0x333333
+    assert chrome_edge(SerumTheme {}) != SerumTheme {}.line
     let themes: [SerumTheme; 2] = [SerumTheme {}, light]
     for pa in themes {
         let edge = chrome_edge(pa)
-        assert chrome_contrast(edge, pa.bg) >= 1.25 && chrome_contrast(edge, pa.bg) <= 2.4
-        assert chrome_contrast(edge, chrome_surface(pa)) >= 1.25
-        assert chrome_contrast(edge, pa.surface) >= 1.25
+        assert chrome_contrast(edge, pa.bg) >= 1.75 && chrome_contrast(edge, pa.bg) <= 3.8
+        assert chrome_contrast(edge, chrome_surface(pa)) >= 1.75
+        assert chrome_contrast(edge, pa.surface) >= 1.75
         assert chrome_contrast(chrome_surface(pa), pa.bg) >= 1.12
     }
 }
@@ -43,12 +43,7 @@ test "Serum toolbar centers each icon and label together inside the control" {
     let window = ui.Window.headless(.Dark)
     let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => chrome_toolbar(s, mut v) })
     let toolbar = ui.key("toolbar")
-    let .Some(save) = scene.rect_of(toolbar.child("save")) else { assert false; return }
-    let .Some(caption) = scene.rect_of(toolbar.child("save").child("label")) else { assert false; return }
-    let dx = (save.x + save.w * 0.5) - (caption.x + caption.w * 0.5)
-    let dy = (save.y + save.h * 0.5) - (caption.y + caption.h * 0.5)
-    assert dx >= -1.0 && dx <= 1.0 && dy >= -1.0 && dy <= 1.0
-    let groups: [(str, str, str); 2] = [("commands", "search", "prompt"), ("run", "play", "label")]
+    let groups: [(str, str, str); 3] = [("commands", "search", "prompt"), ("run", "play", "label"), ("save", "icon", "label")]
     for group in groups {
         let (key, mark, caption) = group
         let parent = toolbar.child(key)
@@ -60,5 +55,26 @@ test "Serum toolbar centers each icon and label together inside the control" {
         assert left >= 0.0 && right >= 0.0 && left - right <= 1.0 && right - left <= 1.0
         let dy = icon.y + icon.h * 0.5 - label.y - label.h * 0.5
         assert dy >= -1.0 && dy <= 1.0
+    }
+}
+
+test "Serum compact toolbar keeps workspace controls reachable with an unsaved document" {
+    let s = Editor { root: "/src/example", folder: "/src/example", doc: serum.document("draft.blood", "") }
+    s.doc.dirty = true
+    for w in [360.0f32, 540.0, 620.0, 1000.0] {
+        let scene = ui.Scene.open<Action>(160, w, 100.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => chrome_toolbar(s, mut v) })
+        let base = ui.key("toolbar")
+        let right: f32 = 0.0
+        for id in ["commands", "save", "theme-button", "run"] {
+            let key = base.child(id)
+            let .Some(box) = scene.rect_of(key) else { assert false; return }
+            assert scene.control(key).is_some()
+            assert box.h >= 30.0 && box.w >= 30.0 && box.x >= right
+            right = box.x + box.w
+        }
+        assert right <= w
+        assert scene.rect_of(base.child("commands").child("prompt")).is_some() == (w >= 620.0)
     }
 }

@@ -30,23 +30,30 @@ priv fn editor_tab_strip(s: Editor, mut v: ui.View<Action>, width: f32) {
     if total == 0 { return }
     let pa = s.themes.active
     let active = tab_index(s, s.doc.path) ?? 0
-    let font = ui.Font.aligned(13.0, 0, .Left)
-    let plain = v.style(ui.Style { bg: .Some(color(pa.rail)), color: .Some(color(pa.muted)),
-        hover_bg: .Some(color(pa.hover)), hover_color: .Some(color(pa.title)), pad: ui.Insets.xy(3.0, 4.0), font })
-    let selected = v.style(ui.Style { bg: .Some(color(pa.surface)), color: .Some(color(pa.title)),
-        hover_bg: .Some(color(pa.hover)), pad: ui.Insets.xy(3.0, 4.0), font })
-    let close_style = v.style(ui.Style { color: .Some(color(pa.muted)), hover_bg: .Some(color(pa.hover)),
-        hover_color: .Some(color(pa.title)), pad: ui.Insets.xy(2.0, 4.0), font: ui.Font.aligned(13.0, 0, .Center) })
+    let font = ui.Font.aligned(13.0, ui.FACE_REGULAR, .Left)
+    let rail = v.style(ui.Style { bg: .Some(color(chrome_surface(pa))) })
+    let selected = v.style(ui.Style { bg: .Some(color(pa.bg)) })
+    let plain = v.style(ui.Style { color: .Some(color(pa.muted)), hover_bg: .Some(color(pa.hover)),
+        hover_color: .Some(color(pa.title)), font })
+    let title = v.style(ui.Style { color: .Some(color(pa.title)), font })
+    let close_style = v.style(ui.Style { color: .Some(color(pa.muted)), hover_bg: .Some(color(serum_mix(pa.surface, pa.text, 0.14))),
+        hover_color: .Some(color(pa.title)), radius: 2.0, font: ui.Font.aligned(16.0, ui.FACE_REGULAR, .Center) })
+    let arrow_style = v.style(ui.Style { color: .Some(color(pa.text)), hover_bg: .Some(color(pa.hover)),
+        font: ui.Font.aligned(18.0, ui.FACE_REGULAR, .Center) })
     let rule = v.style(ui.Style { bg: .Some(color(pa.accent)) })
     let dim = v.style(ui.Style { bg: .Some(color(chrome_edge(pa))) })
-    let slots = std.num.max(1, ((std.num.max(width, 72.0)-56.0)/152.0).to_u64())
+    let unsaved = v.style(ui.Style { bg: .Some(color(pa.warning)), radius: 4.0 })
+    // Reserve both navigation targets only when the whole strip cannot fit.
+    let overflow = width < total.to_f32() * 112.0
+    let arrow = std.num.clamp((width - 72.0)/2.0, 0.0, 26.0)
+    let slots = if overflow { std.num.max(1, (std.num.max(0.0, width - 2.0*arrow)/112.0).to_u64()) } else { total }
     let first = active / slots * slots
     let end = std.num.min(total, first + slots)
-    let arrows: f32 = (if first > 0 { 28.0 } else { 0.0 }) + (if end < total { 28.0 } else { 0.0 })
-    let available = std.num.clamp((width - arrows)/(end-first).to_f32(), 64.0, 256.0)
-    v.row("document-tabs", ui.Box { h: .Fixed { pt: 35.0 } }) { mut v =>
+    let arrows: f32 = (if first > 0 { arrow } else { 0.0 }) + (if end < total { arrow } else { 0.0 })
+    let available = std.num.min(208.0, (width - arrows)/(end-first).to_f32())
+    v.row("document-tabs", ui.Box { style: rail, h: .Fixed { pt: 35.0 } }) { mut v =>
         if first > 0 {
-            v.button_box("previous", "‹", .Fixed { pt: 28.0 }, .Fill, plain, .Tab(.Select(s.tabs.order[first-1].clone())))
+            v.button_box("previous", "‹", .Fixed { pt: arrow }, .Fill, arrow_style, .Tab(.Select(s.tabs.order[first-1].clone())))
             v.describe_click_label("Previous document tabs")
         }
         for i in first..end {
@@ -54,17 +61,26 @@ priv fn editor_tab_strip(s: Editor, mut v: ui.View<Action>, width: f32) {
             let current = i == active
             let dirty = tab_dirty(s, path)
             let filename = std.path.file_name(path) ?? path.clone()
-            let controls = 61.0 + if dirty { v.measure_text("● ", font) } else { 0.0 }
-            let tab_width = std.num.min(available, std.num.max(100.0, v.measure_text(filename, font) + controls + 2.0))
-            let name = fitted_tab_label(path, tab_width - controls, font, mut v)
-            v.col("tab-$i", ui.Box { w: .Fixed { pt: tab_width }, h: .Fill }) { mut v =>
-                v.row("header", ui.Box { style: if current { selected } else { plain }, h: .Fill, align: .Center, pad: ui.Insets { left: 6.0 }, gap: 2.0 }) { mut v =>
-                    serum_icon(mut v, "file-type", if path.ends_with(".blood") { "drop" } else { "doc" }, 14.0, if current { pa.accent } else { pa.muted })
+            let tab_width = std.num.min(available, std.num.max(100.0, v.measure_text(filename, font) + 62.0))
+            let name = fitted_tab_label(path, std.num.max(0.0, tab_width - 60.0), font, mut v)
+            let label = if dirty { "Switch to $path, unsaved changes" } else { "Switch to $path" }
+            v.col("tab-$i", ui.Box { w: .Fixed { pt: tab_width }, h: .Fill, style: if current { selected } else { rail } }) { mut v =>
+                v.row("header", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 9.0 }, gap: 4.0 }) { mut v =>
+                    if dirty {
+                        v.row("file-type", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.col("unsaved", ui.Box { style: unsaved, w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 } }) { mut _v => () }
+                        }
+                    } else {
+                        serum_icon(mut v, "file-type", if path.ends_with(".blood") { "drop" } else { "doc" }, 14.0, if current { pa.accent } else { pa.muted })
+                    }
                     v.on_click(.Tab(.Select(path.clone())))
-                    v.button_box("select", if dirty { "● $name" } else { name.clone() }, .Fill, .Fixed { pt: 25.0 },
-                        if current { selected } else { plain }, .Tab(.Select(path.clone())))
-                    v.describe_click_label(if dirty { "Switch to $path, unsaved changes" } else { "Switch to $path" })
-                    v.button_box("close", "×", .Fixed { pt: 26.0 }, .Fixed { pt: 25.0 }, close_style, .Tab(.Close(path.clone())))
+                    v.describe_click_label(label)
+                    v.row("select", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, style: if current { title } else { plain } }) { mut v =>
+                        v.text_box("name", name, .Fill, .Hug, if current { title } else { plain })
+                    }
+                    v.on_click(.Tab(.Select(path.clone())))
+                    v.describe_click_label(label)
+                    v.button_box("close", "×", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, close_style, .Tab(.Close(path.clone())))
                     v.describe_click_label("Close $path")
                     chrome_divider(pa, mut v, "divider", true)
                 }
@@ -74,7 +90,7 @@ priv fn editor_tab_strip(s: Editor, mut v: ui.View<Action>, width: f32) {
             }
         }
         if end < total {
-            v.button_box("next", "›", .Fixed { pt: 28.0 }, .Fill, plain, .Tab(.Select(s.tabs.order[end].clone())))
+            v.button_box("next", "›", .Fixed { pt: arrow }, .Fill, arrow_style, .Tab(.Select(s.tabs.order[end].clone())))
             v.describe_click_label("Next document tabs")
         }
     }

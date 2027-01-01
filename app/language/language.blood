@@ -1,0 +1,185 @@
+namespace serumapp
+
+priv enum LanguageAction { Request(str), Pick(u64, u64), Fix(u64, u64), Page(u64, bool), Dismiss }
+priv struct LanguageState {
+    index: serum.WorkspaceIndex = serum.WorkspaceIndex {}
+    ready: bool = false, root: str = "", epoch: u64 = 0, version: u64 = 0
+    mode: str = "", rows: Vec<serum.LanguageHit> = [], issues: Vec<serum.BloodDiagnostic> = []
+    generation: u64 = 0, page: u64 = 0, line: u64 = 0, caret: u64 = 0, prefix: str = ""
+    hint: str = ""
+}
+
+priv fn language_enabled(s: Editor) -> bool {
+    !s.merge.open && !s.confirm && !s.settings.open && s.active_line < s.fields.len() && source_syntax(s.doc.path).blood
+}
+
+priv fn language_clear(mut lang: LanguageState) {
+    lang.mode = ""
+    lang.rows.clear()
+    lang.issues.clear()
+    lang.hint = ""
+    lang.page = 0
+    lang.generation += 1
+}
+
+priv fn language_refresh(mut s: Editor, force: bool) needs { std.sys.Fs } {
+    if !language_enabled(s) { return }
+    let diagnostics = !force && s.language.mode == "Diagnostics" && s.language.epoch == s.source_epoch && s.language.root == s.root
+    if force || !s.language.ready || s.language.root != s.root || s.language.epoch != s.source_epoch {
+        s.language.index = serum.language_index(s.root, [])
+        for path in s.tabs.order {
+            if s.tabs.parked.get_view(path) is .Some(tab) && tab.doc.dirty && source_syntax(path).blood {
+                serum.language_replace_draft(mut s.language.index, tab.doc)
+            }
+        }
+        s.language.ready = true
+        s.language.root = s.root.clone()
+        s.language.epoch = s.source_epoch
+    } else if s.language.version == s.merge.generation { return }
+    serum.language_replace_draft(mut s.language.index, s.doc)
+    s.language.version = s.merge.generation
+    language_clear(mut s.language)
+    if diagnostics {
+        s.language.mode = "Diagnostics"
+        s.language.issues = serum.blood_diagnostics(serum.document_text(s.doc))
+    }
+}
+
+priv fn language_prefix(s: Editor, caret: u64) -> str {
+    if caret == 0 { return "" }
+    let .Some(hit) = serum.language_hit_at(s.language.index, s.doc.path, s.active_line, caret-1) else { return "" }
+    let length = caret-hit.column
+    if length > hit.name.len() { return "" }
+    hit.name[0..length].clone()
+}
+
+priv fn language_suggest(mut s: Editor, explicit: bool) {
+    let field = s.fields[s.active_line]
+    if !field.selection.is_empty() || !field.marked_line.is_empty() { return }
+    let caret = field.selection.caret
+    let prefix = language_prefix(s, caret)
+    if prefix.is_empty() { return }
+    let items = serum.language_completions(s.language.index, prefix)
+    for hit in items {
+        if hit.name != prefix { s.language.rows.push(hit.clone()) }
+    }
+    if !s.language.rows.is_empty() || explicit {
+        s.language.mode = "Suggestions"
+        s.language.line = s.active_line
+        s.language.caret = caret
+        s.language.prefix = move prefix
+    }
+}
+
+priv fn language_request(mut s: Editor, name: str) needs { std.sys.Fs } {
+    if !language_enabled(s) { return }
+    language_refresh(mut s, true)
+    if name == "Show Suggestions" { language_suggest(mut s, true); return }
+    if name == "Show Diagnostics" {
+        s.language.mode = "Diagnostics"
+        s.language.issues = serum.blood_diagnostics(serum.document_text(s.doc))
+        return
+    }
+    let field = s.fields[s.active_line]
+    let .Some(hit) = serum.language_hit_at(s.language.index, s.doc.path, s.active_line, field.selection.caret) else {
+        s.status = "Place the caret on a Blood identifier."
+        return
+    }
+    let word = hit.name
+    if name == "Find References" {
+        s.language.mode = "References"
+        s.language.rows = serum.language_references(s.language.index, word)
+    } else {
+        s.language.mode = if name == "Show Symbol Info" { "Symbol info" } else { "Definitions" }
+        s.language.rows = serum.language_definitions(s.language.index, word)
+    }
+}
+
+priv fn language_jump(mut s: Editor, line: u64, first: u64, end: u64, mut cmds: ui.Cmds<Action>) {
+    if line >= s.fields.len() || end > s.fields[line].value.len() { return }
+    s.active_line = line
+    s.page = line/100
+    s.fields[line].select(first, end)
+    cmds.focus(source_scope(s).child("page-${s.page}").child("row-$line").child("code"))
+}
+
+priv fn language_replace(mut s: Editor, line: u64, start: u64, end: u64, value: str, mut cmds: ui.Cmds<Action>) {
+    if line >= s.fields.len() || end > s.fields[line].value.len() { return }
+    if value.contains("\n") {
+        let next = change_span(mut s, line, start, line, end, value)
+        language_clear(mut s.language)
+        let caret = s.fields[next].selection.caret
+        language_jump(mut s, next, caret, caret, mut cmds)
+        return
+    }
+    let selection = s.fields[line].selection
+    selection.anchor = start
+    selection.caret = end
+    let change = ui.FieldChange { operation: if value.is_empty() { .Cut } else { .Paste },
+        selection, text: value.clone(), basis: .Some(s.fields[line].rev) }
+    if !(s.fields[line].apply_change(change) is .Changed) { return }
+    let _ = serum.edit_document(mut s.doc, line, 0, line, s.doc.lines[line].len(), s.fields[line].value)
+    merge_scan_rows(mut s, line, line)
+    language_clear(mut s.language)
+    let caret = s.fields[line].selection.caret
+    language_jump(mut s, line, caret, caret, mut cmds)
+}
+
+priv fn language_open_hit(mut s: Editor, hit: serum.LanguageHit, mut cmds: ui.Cmds<Action>) needs { std.sys.Fs } {
+    if hit.path != s.doc.path { open_editor_path(mut s, hit.path) }
+    if s.doc.path != hit.path { return }
+    if hit.line >= s.doc.lines.len() || !source_at(s.doc.lines[hit.line], hit.column, hit.name) ||
+        serum.language_word(s.doc.lines[hit.line], hit.column) != hit.name {
+        s.status = "This location changed. Run the search again."
+        language_clear(mut s.language)
+        return
+    }
+    language_jump(mut s, hit.line, hit.column, hit.column+hit.name.len(), mut cmds)
+}
+
+priv fn language_update(mut s: Editor, move action: LanguageAction, mut cmds: ui.Cmds<Action>) needs { std.sys.Fs } {
+    if !language_enabled(s) { return }
+    if action is .Request(name) {
+        language_request(mut s, name)
+        if name == "Go to Definition" && s.language.rows.len() == 1 {
+            let hit = s.language.rows[0].clone()
+            language_open_hit(mut s, hit, mut cmds)
+        }
+        return
+    }
+    if s.language.epoch != s.source_epoch || s.language.version != s.merge.generation { return }
+    match move action {
+        .Dismiss => language_clear(mut s.language)
+        .Page(g, next) => if g == s.language.generation {
+            if next { s.language.page += 1 } else { s.language.page -= std.num.min(s.language.page, 1) }
+        }
+        .Fix(g, i) => if g == s.language.generation && i < s.language.issues.len() {
+            let issue = s.language.issues[i].clone()
+            if !issue.fix_title.is_empty() { language_replace(mut s, issue.line, issue.column, issue.end_column, issue.replacement, mut cmds) }
+        }
+        .Pick(g, i) => {
+            if g != s.language.generation { return }
+            if s.language.mode == "Diagnostics" {
+                if i >= s.language.issues.len() { return }
+                let issue = s.language.issues[i]
+                language_jump(mut s, issue.line, issue.column, issue.end_column, mut cmds)
+                return
+            }
+            if i >= s.language.rows.len() { return }
+            let hit = s.language.rows[i].clone()
+            if s.language.mode == "Suggestions" {
+                let field = s.fields[s.active_line]
+                let caret = field.selection.caret
+                if s.active_line != s.language.line || !field.selection.is_empty() || caret != s.language.caret { return }
+                let prefix = language_prefix(s, caret)
+                if prefix.is_empty() || prefix != s.language.prefix { return }
+                let start = caret-prefix.len()
+                let end = start+serum.language_word(field.value, start).len()
+                language_replace(mut s, s.active_line, start, end, hit.name, mut cmds)
+            } else {
+                language_open_hit(mut s, hit, mut cmds)
+            }
+        }
+        _ => ()
+    }
+}

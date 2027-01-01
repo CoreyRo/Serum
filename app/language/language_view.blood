@@ -1,0 +1,87 @@
+namespace serumapp
+
+priv fn language_hover_word(s: Editor, scene: ui.Scene<Action>) -> str {
+    let id = scene.hovered()
+    if id.is_none() || s.commands.open || !s.menu.top.is_empty() || s.file.open { return "" }
+    let .Some(pick) = scene.control(id) else { return "" }
+    let table = scene.latch.routes()
+    for route in table.fields {
+        if route.target != pick.target { continue }
+        let page = source_scope(s).child("page-${s.page}")
+        for i in s.page*100..std.num.min(s.page*100+100, s.fields.len()) {
+            if page.child("row-$i").child("code") != id || s.fields[i].rev != route.text_rev { continue }
+            for field in scene.routing.displayed.fields {
+                if field.target != route.target { continue }
+                let x = scene.eph.pointer_x-field.text_rect.x-field.slide_dx
+                let first = route.first_stop.to_u64()
+                let last = first+route.stop_count.to_u64()
+                if last > table.stops.len() { return "" }
+                for j in first+1..last {
+                    let a = table.stops[j-1]
+                    let b = table.stops[j]
+                    if x < std.num.min(a.x,b.x) || x >= std.num.max(a.x,b.x) { continue }
+                    let col = std.num.min(a.byte,b.byte)
+                    if serum.language_hit_at(s.language.index, s.doc.path, i, col) is .Some(hit) && col < hit.column+hit.name.len() {
+                        return hit.name.clone()
+                    }
+                    return ""
+                }
+            }
+        }
+    }
+    ""
+}
+
+priv fn language_hover(mut s: Editor, scene: ui.Scene<Action>) -> bool {
+    let hint = ""
+    if language_enabled(s) && s.language.ready && s.language.mode.is_empty() {
+        let word = language_hover_word(s, scene)
+        if !word.is_empty() {
+            let defs = serum.language_definitions(s.language.index, word)
+            if !defs.is_empty() { hint = defs[0].signature.clone() }
+        }
+    }
+    if hint == s.language.hint { return false }
+    s.language.hint = move hint
+    true
+}
+
+priv fn language_view(s: Editor, pa: SerumTheme, mut v: ui.View<Action>) {
+    if !language_enabled(s) || s.language.epoch != s.source_epoch || s.language.version != s.merge.generation { return }
+    let lang = s.language
+    if lang.mode.is_empty() && lang.hint.is_empty() { return }
+    if lang.mode == "Suggestions" && (s.active_line != lang.line || s.fields[s.active_line].selection.caret != lang.caret ||
+        !s.fields[s.active_line].selection.is_empty()) { return }
+    let surface = v.style(ui.Style { bg: .Some(color(pa.surface)), clip_children: true })
+    let text = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(13.0, 18) })
+    let button = v.style(ui.Style { color: .Some(color(pa.text)), hover_bg: .Some(color(pa.hover)), radius: 4.0,
+        pad: ui.Insets.xy(6.0, 2.0), font: ui.Font.sized(13.0, 18) })
+    v.col("language", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: ui.Insets.xy(10.0, 4.0), style: surface }) { mut v =>
+        if lang.mode.is_empty() { v.text_box("signature", lang.hint, .Fill, .Hug, text); return }
+        let count = if lang.mode == "Diagnostics" { lang.issues.len() } else { lang.rows.len() }
+        let g = lang.generation
+        let first = lang.page*4
+        v.row("heading", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.text_box("title", "${lang.mode} ($count)", .Fill, .Hug, text)
+            if first > 0 { v.button_box("back", "Previous", .Hug, .Hug, button, .Language(.Page(g, false))) }
+            if first+4 < count { v.button_box("more", "Next", .Hug, .Hug, button, .Language(.Page(g, true))) }
+            v.button_box("close", "Close", .Hug, .Hug, button, .Language(.Dismiss))
+        }
+        for i in first..std.num.min(first+4, count) {
+            if lang.mode == "Diagnostics" {
+                let issue = lang.issues[i]
+                v.row("issue-$i", ui.Box { w: .Fill }) { mut v =>
+                    v.button_box("location", "${issue.line+1}:${issue.column+1}  ${issue.message}", .Fill, .Hug, button, .Language(.Pick(g, i)))
+                    if !issue.fix_title.is_empty() { v.button_box("fix", issue.fix_title, .Hug, .Hug, button, .Language(.Fix(g, i))) }
+                }
+            } else {
+                let hit = lang.rows[i]
+                let label = if lang.mode == "Suggestions" { "${hit.name}  ·  ${hit.kind}" }
+                    else if lang.mode == "Symbol info" { hit.signature.clone() }
+                    else { "${std.path.relative(s.root, hit.path)}:${hit.line+1}:${hit.column+1}  ${hit.name}" }
+                v.button_box("result-$i", label, .Fill, .Hug, button, .Language(.Pick(g, i)))
+            }
+        }
+        if lang.index.truncated && lang.mode != "Diagnostics" { v.text_box("limit", "Workspace index limit reached", .Fill, .Hug, text) }
+    }
+}

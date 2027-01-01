@@ -1,0 +1,232 @@
+namespace serum
+
+// All positions are zero-based UTF-8 byte positions, matching Document.
+pub struct LanguageHit { path: str, name: str, kind: str, signature: str, line: u64, column: u64 }
+pub struct WorkspaceIndex { hits: Vec<LanguageHit> = [], truncated: bool = false }
+
+priv fn language_initial(c: u8) -> bool {
+    c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+priv fn language_continue(c: u8) -> bool { language_initial(c) || (c >= 48 && c <= 57) }
+
+priv fn language_raw_at(line: str, start: u64) -> bool {
+    start+2 < line.len() && line.matches_at(start, "r#") && language_initial(line.byte(start+2)) &&
+        (start == 0 || !language_continue(line.byte(start-1)))
+}
+
+pub fn language_word(line: str, column: u64) -> str {
+    if column > line.len() { return "" }
+    let first = column
+    let end = column
+    while first > 0 && language_continue(line.byte(first - 1)) { first -= 1 }
+    while end < line.len() && language_continue(line.byte(end)) { end += 1 }
+    if first >= 2 && language_raw_at(line, first-2) { first -= 2 }
+    if language_raw_at(line, first) && end <= first+2 {
+        end = first+2
+        while end < line.len() && language_continue(line.byte(end)) { end += 1 }
+    }
+    if first == end || !language_initial(line.byte(first)) { return "" }
+    line[first..end].clone()
+}
+
+priv struct LanguageLex {
+    closing: str = "", escaped: bool = false, interpolate: bool = false
+    declaration: str = "", resume: Vec<str> = [], braces: u64 = 0, levels: Vec<u64> = []
+}
+
+priv fn language_declaration(s: str) -> bool {
+    match s {
+        "fn" | "struct" | "enum" | "trait" | "type" | "service" | "const" | "effect" | "let" => true
+        _ => false
+    }
+}
+
+priv fn language_row(mut idx: WorkspaceIndex, mut state: LanguageLex, path: str, row: str, line: u64) {
+    let i: u64 = 0
+    while i < row.len() {
+        if idx.hits.len() >= 32768 { idx.truncated = true; return }
+        let c = row.byte(i)
+        if !state.closing.is_empty() {
+            if state.interpolate && c == '$' && i+1 < row.len() {
+                let next = row.byte(i+1)
+                if next == '$' { i += 2; continue }
+                if next == '{' {
+                    if state.resume.len() >= 64 { idx.truncated = true; return }
+                    state.resume.push(state.closing.clone())
+                    state.levels.push(state.braces)
+                    state.braces = 1
+                    state.closing = ""
+                    i += 2
+                    continue
+                }
+                if language_initial(next) {
+                    let start = i+1
+                    i += 2
+                    while i < row.len() && language_continue(row.byte(i)) { i += 1 }
+                    idx.hits.push(LanguageHit { path: path.clone(), name: row[start..i].clone(), kind: "", signature: "", line, column: start })
+                    continue
+                }
+            }
+            if state.escaped && c == 92 { i += std.num.min(2, row.len() - i) }
+            else if c == state.closing.byte(0) && row.matches_at(i, state.closing) { i += state.closing.len(); state.closing = "" }
+            else { i += 1 }
+            continue
+        }
+        if state.braces > 0 {
+            if c == '{' { state.braces += 1 }
+            if c == '}' {
+                state.braces -= 1
+                if state.braces == 0 {
+                    state.closing = state.resume.pop() ?? ""
+                    state.braces = state.levels.pop() ?? 0
+                    state.escaped = true
+                    state.interpolate = true
+                    i += 1
+                    continue
+                }
+            }
+        }
+        if line == 0 && i == 0 && row.starts_with("#!") { return }
+        if row.matches_at(i, "//") { return }
+        if c == 32 || c == 9 || c == 13 { i += 1; continue }
+        if c == 114 {
+            let q = i + 1
+            while q < row.len() && row.byte(q) == 35 { q += 1 }
+            if q < row.len() && row.byte(q) == 34 {
+                state.closing = "\""
+                state.closing.push(row[i+1..q])
+                state.escaped = false
+                state.interpolate = false
+                state.declaration = ""
+                i = q + 1
+                continue
+            }
+        }
+        if (c == 'b' || c == 'c') && i+1 < row.len() && row.byte(i+1) == '"' {
+            state.closing = "\""
+            state.escaped = true
+            state.interpolate = false
+            state.declaration = ""
+            i += 2
+            continue
+        }
+        if c == 34 || c == 39 {
+            let count: u64 = if row.matches_at(i, "\"\"\"") { 3 } else { 1 }
+            state.closing = row[i..i+count].clone()
+            state.escaped = true
+            state.interpolate = c == 34
+            state.declaration = ""
+            i += count
+            continue
+        }
+        if !language_initial(c) { state.declaration = ""; i += 1; continue }
+        let start = i
+        i += if language_raw_at(row, start) { 3 } else { 1 }
+        while i < row.len() && language_continue(row.byte(i)) { i += 1 }
+        let name = row[start..i]
+        if language_declaration(name) { state.declaration = name.clone(); continue }
+        let qualified = state.declaration == "fn" && i < row.len() && row.byte(i) == 46
+        let kind = if qualified { "" } else { state.declaration.clone() }
+        let signature = if kind.is_empty() { "" } else { row[0..row.floor_char_boundary(std.num.min(row.len(), 512))].trim() }
+        idx.hits.push(LanguageHit { path: path.clone(), name: name.clone(), kind: move kind, signature: move signature, line, column: start })
+        if qualified { i += 1 } else { state.declaration = "" }
+    }
+}
+
+priv fn language_add(mut idx: WorkspaceIndex, path: str, lines: [str]) {
+    let state = LanguageLex {}
+    let bytes: u64 = 0
+    for line in 0..lines.len() {
+        if line >= 30000 || lines[line].len() + bytes > 1048576 || idx.hits.len() >= 32768 { idx.truncated = true; return }
+        bytes += lines[line].len() + 1
+        language_row(mut idx, mut state, path, lines[line], line)
+    }
+}
+
+// The editor supplies an already-open document. No filesystem access is made.
+pub fn language_replace_draft(mut index: WorkspaceIndex, doc: Document) {
+    if !doc.path.ends_with(".blood") { return }
+    index.hits.retain { hit => hit.path != doc.path }
+    let draft = WorkspaceIndex {}
+    language_add(mut draft, doc.path, doc.lines)
+    while index.hits.len() + draft.hits.len() > 32768 {
+        let _ = (try index.hits.pop()).ok()
+        index.truncated = true
+    }
+    index.truncated = index.truncated || draft.truncated
+    index.hits.append_move(move draft.hits)
+}
+
+pub fn language_index(root: str, drafts: [Document]) -> WorkspaceIndex needs { std.sys.Fs } {
+    let idx = WorkspaceIndex {}
+    let base = project_path(root)
+    let folders: Vec<str> = [base.clone()]
+    let cursor: u64 = 0
+    let entries: u64 = 0
+    let files: u64 = 0
+    let bytes: u64 = 0
+    while cursor < folders.len() {
+        let folder = folders[cursor].clone()
+        cursor += 1
+        for file in project_list(base, folder) {
+            entries += 1
+            if entries > 8192 { idx.truncated = true; return idx }
+            if file.dir {
+                if file.name.starts_with(".") || file.name == "target" || file.name == "node_modules" { continue }
+                if folders.len() >= 256 { idx.truncated = true; continue }
+                folders.push(file.path.clone())
+                continue
+            }
+            if !file.name.ends_with(".blood") { continue }
+            files += 1
+            if files > 512 || bytes >= 8388608 || idx.hits.len() >= 32768 { idx.truncated = true; return idx }
+            if !project_allowed(base, file.path, false) { continue }
+            let overlaid = for doc in drafts {
+                if doc.path != file.path { continue }
+                for row in doc.lines { bytes += row.len() + 1 }
+                if bytes > 8388608 { idx.truncated = true; return idx }
+                language_add(mut idx, file.path, doc.lines)
+                break true
+            } else { false }
+            if overlaid { continue }
+            let .Some(text) = project_read(base, file.path) else { continue }
+            bytes += text.len()
+            if bytes > 8388608 { idx.truncated = true; return idx }
+            language_add(mut idx, file.path, source_lines(text))
+        }
+    }
+    idx
+}
+
+pub fn language_hit_at(index: WorkspaceIndex, path: str, line: u64, column: u64) -> Option<LanguageHit> {
+    for hit in index.hits {
+        if hit.line == line && hit.column <= column && column <= hit.column + hit.name.len() && hit.path == path {
+            return .Some(hit.clone())
+        }
+    }
+    .None
+}
+
+pub fn language_definitions(index: WorkspaceIndex, name: str) -> Vec<LanguageHit> {
+    let matches: Vec<LanguageHit> = []
+    for hit in index.hits {
+        if hit.name == name && !hit.kind.is_empty() { matches.push(hit.clone()) }
+    }
+    matches
+}
+
+pub fn language_references(index: WorkspaceIndex, name: str) -> Vec<LanguageHit> {
+    let matches: Vec<LanguageHit> = []
+    for hit in index.hits { if hit.name == name { matches.push(hit.clone()) } }
+    matches
+}
+
+pub fn language_completions(index: WorkspaceIndex, prefix: str) -> Vec<LanguageHit> {
+    let matches: Vec<LanguageHit> = []
+    let names = Set.new<str>()
+    for hit in index.hits {
+        if !hit.kind.is_empty() && hit.name.starts_with(prefix) && names.insert(hit.name.clone()) { matches.push(hit.clone()) }
+    }
+    matches
+}

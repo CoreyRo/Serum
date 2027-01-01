@@ -8,11 +8,15 @@ priv fn source_scope(s: Editor) -> ui.Id {
     ui.key("serum").child("desktop").child("panes").child("source").child(source_container(s)).child("editor")
 }
 
-priv fn source_sync(mut s: Editor, mut runner: ui.app.Runner<Window, Action>) -> bool {
+priv fn source_sync(mut s: Editor, mut runner: ui.app.Runner<Window, Action>) -> bool needs { std.sys.Fs } {
     let .Some(index) = runner.find_slot(.Main) else { return false }
     let .Some(slot) = runner.take_slot(index) else { return false }
     defer runner.restore_slot(index, move slot)
-    source_selection(mut s, slot.session.scene)
+    let selection = source_selection(mut s, slot.session.scene)
+    let previous = s.language.generation
+    language_refresh(mut s, false)
+    let hover = language_hover(mut s, slot.session.scene)
+    selection || hover || previous != s.language.generation && !s.language.mode.is_empty()
 }
 
 // Only adopt native offsets from the exact field revision drawn for this tab.
@@ -112,7 +116,7 @@ priv fn source_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
     let plain = v.style(ui.Style { color: .Some(color(pa.text)), font })
     let muted = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(13.0, 18) })
     let button = v.style(ui.Style { color: .Some(color(pa.title)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
-        radius: 4.0, pad: ui.Insets.xy(8.0, 3.0), font: ui.Font.sized(13.0, 18) })
+        radius: 2.0, pad: ui.Insets.xy(8.0, 3.0), font: ui.Font.sized(13.0, 18) })
     let numbers = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.aligned(size-2.0, p.font, .Right) })
     let current_number = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.aligned(size-2.0, p.font, .Right) })
     let native = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(color(pa.text)), caret_ink: .Some(color(pa.title)), font, pad: inset })
@@ -188,6 +192,15 @@ priv fn source_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
                         { move change => Action.Change(i, move change, parent) })
                     v.describe_label("Line ${i+1}")
                     source_keys(i, s.fields.len(), line, parent, mut v)
+                    if language_enabled(s) && line.marked_line.is_empty() {
+                        v.on_key(.Space, ui.Mods { cmd: true }, .Language(.Request("Show Suggestions")))
+                        v.on_key(.F { n: 12 }, ui.Mods {}, .Language(.Request("Go to Definition")))
+                        v.on_key(.F { n: 12 }, ui.Mods { shift: true }, .Language(.Request("Find References")))
+                        if !s.language.mode.is_empty() { v.on_key(.Escape, ui.Mods {}, .Language(.Dismiss)) }
+                        if s.language.mode == "Suggestions" && s.language.line == i && s.language.caret == line.selection.caret && !s.language.rows.is_empty() {
+                            v.on_key(.Tab, ui.Mods {}, .Language(.Pick(s.language.generation, s.language.page*4)))
+                        }
+                    }
                     if line.marked_line.is_empty() {
                         if undo { v.on_key(.Char { ch: 122 }, ui.Mods { cmd: true }, .Merge(.Undo(s.merge.generation))) }
                         if redo { v.on_key(.Char { ch: 122 }, ui.Mods { cmd: true, shift: true }, .Merge(.Redo(s.merge.generation))) }
@@ -200,6 +213,7 @@ priv fn source_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
             source_minimap(pa, s, parent, mut v)
         }
     }
+    language_view(s, pa, mut v)
 }
 
 

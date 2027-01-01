@@ -1,0 +1,109 @@
+namespace serumapp
+
+test "Serum language tools complete a typed draft and navigate cross-file definitions and references" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("/project")?
+        std.sys.Fs.write_atomic("/project/library.blood", "pub fn calculate() -> u64 { 1 }")?
+        std.sys.Fs.write_atomic("/project/main.blood", "cal")?
+        let s = Editor { root: "/project", folder: "/project", doc: serum.document("", "") }
+        let cmds = ui.Cmds.new<Action>()
+        open_editor_path(mut s, "/project/main.blood")
+        s.fields[0].select(3, 3)
+        let edit = ui.FieldChange { operation: .Type, selection: s.fields[0].selection, text: "c", basis: .Some(s.fields[0].rev) }
+        update(mut s, .Change(0, move edit, source_scope(s)), mut cmds)
+        assert s.language.mode == "Suggestions" && s.language.rows.len() == 1 && s.language.rows[0].name == "calculate"
+        let scene = ui.Scene.open<Action>(2048, 1024.0, 680.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+        let panel = ui.key("serum").child("desktop").child("panes").child("source").child(source_container(s)).child("language")
+        let .Some(item) = scene.rect_of(panel.child("result-0")) else { assert false; return }
+        assert item.h > 0.0 && item.w > 0.0 && item.y + item.h <= 680.0
+        let x = item.x + item.w/2.0
+        let y = item.y + item.h/2.0
+        scene.input_with(mut s, .Down { x, y }, source_test_draw, source_test_update)
+        scene.input_with(mut s, .Up { x, y }, source_test_draw, source_test_update)
+        assert s.fields[0].value == "calculate" && s.doc.dirty && s.fields[0].selection.caret == 9
+        update(mut s, .Language(.Request("Go to Definition")), mut cmds)
+        assert s.language.rows.len() == 1 && s.language.rows[0].line == 0
+        assert s.doc.path == "/project/library.blood" && s.fields[0].selection.anchor == 7
+        update(mut s, .Language(.Request("Show Symbol Info")), mut cmds)
+        assert s.language.rows.len() == 1 && s.language.rows[0].signature.contains("-> u64")
+        update(mut s, .Language(.Request("Find References")), mut cmds)
+        assert s.language.rows.len() == 2
+        for i in 0..s.language.rows.len() {
+            if s.language.rows[i].path == "/project/main.blood" {
+                update(mut s, .Language(.Pick(s.language.generation, i)), mut cmds)
+                break
+            }
+        }
+        assert s.doc.path == "/project/main.blood" && s.doc.dirty && s.fields[0].selection.anchor == 0
+    }
+}
+
+test "Serum language tools apply live diagnostic fixes including multiline edits and reject stale fixes" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let s = source_fixture("/project/issue.blood", "fn f() {\n  call([ // comment")
+        let cmds = ui.Cmds.new<Action>()
+        update(mut s, .Language(.Request("Show Diagnostics")), mut cmds)
+        assert s.language.issues.len() == 1
+        let g = s.language.generation
+        update(mut s, .Language(.Pick(g, 0)), mut cmds)
+        assert s.active_line == 1
+        update(mut s, .Language(.Fix(g, 0)), mut cmds)
+        assert s.fields.len() == 3 && s.fields[2].value == "])}" && s.doc.dirty
+        update(mut s, .Language(.Fix(g, 0)), mut cmds)
+        assert s.fields.len() == 3
+        update(mut s, .Language(.Request("Show Diagnostics")), mut cmds)
+        assert s.language.issues.is_empty()
+    }
+}
+
+test "Serum language tools hover the word under the mouse without moving the caret" {
+    provide { std.sys.MemFs } {
+        let s = source_fixture("/project/source.blood", "fn thing() {}\nthing()")
+        language_refresh(mut s, false)
+        let scene = ui.Scene.open<Action>(2048, 1080.0, 700.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
+        let page = source_scope(s).child("page-0")
+        let .Some(rect) = scene.rect_of(page.child("row-1").child("paint").child("tokens").child("token-0")) else { assert false; return }
+        scene.input_with(mut s, .Move { x: rect.x + 2.0, y: rect.y + rect.h/2.0 }, source_test_draw, source_test_update)
+        assert language_hover(mut s, scene)
+        assert s.language.hint == "fn thing() {}" && s.active_line == 0 && !s.doc.dirty
+    }
+}
+
+test "Serum language tools reject stale references after external identifier extensions on either side" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("/project")?
+        std.sys.Fs.write_atomic("/project/lib.blood", "fn foo() {}")?
+        for changed in ["  foobar()", " xfoo()"] {
+            std.sys.Fs.write_atomic("/project/call.blood", "  foo()")?
+            let s = Editor { root: "/project", folder: "/project", doc: serum.document("", "") }
+            let cmds = ui.Cmds.new<Action>()
+            open_editor_path(mut s, "/project/lib.blood")
+            s.fields[0].select(4, 4)
+            update(mut s, .Language(.Request("Find References")), mut cmds)
+            std.sys.Fs.write_atomic("/project/call.blood", changed)?
+            assert s.language.rows.len() == 2
+            let target: u64 = if s.language.rows[0].path == "/project/call.blood" { 0 } else { 1 }
+            update(mut s, .Language(.Pick(s.language.generation, target)), mut cmds)
+            assert s.status == "This location changed. Run the search again." && s.fields[0].selection.is_empty()
+        }
+    }
+}
+
+test "Serum language tools complete escaped identifiers with the original prefix" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        for caret in [1u64, 4] {
+            let s = source_fixture("/project/raw.blood", "fn r#type() {}\nr#ty")
+            s.active_line = 1
+            s.fields[1].select(caret, caret)
+            let cmds = ui.Cmds.new<Action>()
+            update(mut s, .Language(.Request("Show Suggestions")), mut cmds)
+            assert s.language.rows.len() == 1 && s.language.prefix == (if caret == 1 { "r" } else { "r#ty" })
+            update(mut s, .Language(.Pick(s.language.generation, 0)), mut cmds)
+            assert s.fields[1].value == "r#type"
+        }
+    }
+}

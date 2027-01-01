@@ -1,31 +1,33 @@
 namespace serumapp
 
-priv fn menu_title_width(name: str, scale: f32) -> f32 {
-    let width: f32 = match name { "File" => 40.0, "Edit" => 44.0, "Selection" => 78.0, "View" => 49.0,
+priv fn menu_title_width(name: str) -> f32 {
+    match name { "File" => 40.0, "Edit" => 44.0, "Selection" => 78.0, "View" => 49.0,
         "Go" => 38.0, "Run" => 43.0, "Terminal" => 72.0, _ => 48.0 }
-    width * scale
 }
 
-priv fn menu_scale(width: f32) -> f32 { std.num.clamp((width - 131.0) / 412.0, 0.65, 1.0) }
+priv fn menu_compact(width: f32) -> bool {
+    let needed: f32 = 131.0 + 14.0
+    for name in menu_titles() { needed += menu_title_width(name) }
+    width < needed
+}
 
 priv fn menu_bar(s: Editor, mut v: ui.View<Action>) {
     let titles = menu_titles()
     let pa = s.themes.active
     let width = v.width()
-    if width < 520.0 {
-        let compact = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)),
-            hover_bg: .Some(color(pa.hover)), font: ui.Font.sized(13.0, ui.FACE_REGULAR), radius: 4.0 })
+    if menu_compact(width) {
+        let compact = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(if s.menu.top.is_empty() { pa.control } else { pa.selected })),
+            hover_bg: .Some(color(pa.hover)), font: ui.Font.sized(13.0, ui.FACE_REGULAR), radius: 2.0 })
         v.button_box("compact", if s.menu.top.is_empty() { "Menus  ▾" } else { "${s.menu.top}  ▾" },
             .Fixed { pt: 112.0 }, .Fixed { pt: 30.0 }, compact, .Menu(.Open("Menus")))
         v.describe_click_label("Application menus")
         return
     }
-    let scale = menu_scale(width)
     for name in titles {
         let st = v.style(ui.Style { color: .Some(color(pa.text)),
             bg: .Some(color(if s.menu.top == name { pa.selected } else { pa.surface })),
-            hover_bg: .Some(color(pa.hover)), radius: 4.0, font: ui.Font.sized(13.0 * scale, ui.FACE_REGULAR) })
-        v.button_box(name, name, .Fixed { pt: menu_title_width(name, scale) }, .Fixed { pt: 30.0 }, st, .Menu(.Open(name.clone())))
+            hover_bg: .Some(color(pa.hover)), radius: 2.0, font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+        v.button_box(name, name, .Fixed { pt: menu_title_width(name) }, .Fixed { pt: 30.0 }, st, .Menu(.Open(name.clone())))
         v.describe_click_label("$name menu")
     }
 }
@@ -33,9 +35,11 @@ priv fn menu_bar(s: Editor, mut v: ui.View<Action>) {
 priv fn menu_icon(label: str) -> str {
     match label {
         "Preferences" | "Settings…" => "gear", "Themes" => "drop", "New File" => "plus",
-        "Open File…" => "open", "Open Folder…" | "Explorer" => "folder", "Save" => "doc",
+        "Open File…" => "open", "Open Folder…" | "Explorer" => "folder", "Save" => "save",
         "Keyboard Shortcuts" => "list", "Terminal Panel" | "New Terminal" => "terminal",
-        "Run Project" => "run", "About Serum" => "brand", _ => ""
+        "Run Project" => "run", "About Serum" => "brand", "Command Palette…" => "search",
+        "Show Suggestions" | "Show Symbol Info" => "fn", "Find References" => "search",
+        "Go to Definition" => "right", "Show Diagnostics" => "list", _ => ""
     }
 }
 
@@ -49,8 +53,8 @@ priv fn menu_panel(s: Editor, name: str, x: f32, y: f32, w: f32, h: f32, mut v: 
     let pa = s.themes.active
     let rows = menu_rows(name)
     let surface = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(pa.control)),
-        border: .Some(color(pa.line)), border_w: 1.0, radius: 7.0 })
-    let sep = v.style(ui.Style { bg: .Some(color(pa.line)) })
+        border: .Some(color(chrome_edge(pa))), border_w: 1.0, shadow_alpha: 0.20, shadow_dy: 2.0, shadow_blur: 6.0 })
+    let sep = v.style(ui.Style { bg: .Some(color(chrome_edge(pa))) })
     let hint = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(12.0, ui.FACE_REGULAR),
         pad: ui.Insets.xy(7.0, 0.0) })
     v.col("pos-$name", ui.Box { pad: ui.Insets { left: x, top: y } }) { mut v =>
@@ -67,7 +71,7 @@ priv fn menu_panel(s: Editor, name: str, x: f32, y: f32, w: f32, h: f32, mut v: 
                 let enabled = menu_available(s, label)
                 let st = v.style(ui.Style { color: .Some(color(if enabled { pa.text } else { pa.muted })),
                     opacity: if enabled { 1.0 } else { 0.65 }, bg: .Some(color(if selected { pa.selected } else { pa.control })),
-                    hover_bg: if enabled { .Some(color(pa.hover)) } else { .None }, radius: 4.0,
+                    hover_bg: if enabled { .Some(color(pa.hover)) } else { .None }, radius: 2.0,
                     font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Left), pad: ui.Insets { left: 34.0, top: 3.0, right: 4.0, bottom: 3.0 } })
                 v.stack("row-$i", ui.Box { h: .Fixed { pt: 30.0 } }) { mut v =>
                     if enabled {
@@ -107,7 +111,6 @@ priv fn menu_overlay(s: Editor, mut v: ui.View<Action>) {
     }
     let width = v.width()
     let height = v.height()
-    let scale = menu_scale(width)
     let w = std.num.min(270.0, width)
     let bar_h: f32 = 36.0
     let h = std.num.max(0.0, height - bar_h)
@@ -115,9 +118,9 @@ priv fn menu_overlay(s: Editor, mut v: ui.View<Action>) {
     let left: f32 = 131.0
     for i in 0..titles.len() {
         if titles[i] == s.menu.top { index = i; break }
-        left += menu_title_width(titles[i], scale)
+        left += menu_title_width(titles[i])
     }
-    let x = std.num.clamp(if width < 520.0 { 131.0 } else { left }, 0.0, std.num.max(0.0, width-w))
+    let x = std.num.clamp(if menu_compact(width) { 131.0 } else { left }, 0.0, std.num.max(0.0, width-w))
     let fly = s.menu.preferences
     let side = width >= w*2.0 + 4.0
     let panel_x = if fly && side { std.num.min(x, width-w*2.0) } else { x }

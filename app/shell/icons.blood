@@ -63,14 +63,25 @@ priv fn paint_serum_icon(mut ctx: ui.canvas.Ctx, icon: str, size: f32, rgb: u32)
             icon_strokes(mut ctx, [(11, 12), (12, 12)], u, stroke)
             icon_strokes(mut ctx, [(19, 12), (20, 12)], u, stroke)
         }
+        "save" => {
+            icon_strokes(mut ctx, [(4, 3), (17, 3), (21, 7), (21, 21), (4, 21), (4, 3)], u, stroke)
+            icon_strokes(mut ctx, [(8, 3), (8, 9), (16, 9), (16, 3)], u, stroke)
+            icon_strokes(mut ctx, [(8, 21), (8, 14), (17, 14), (17, 21)], u, stroke)
+        }
         "files" => {
             icon_strokes(mut ctx, [(7, 3), (16, 3), (21, 8), (21, 21), (7, 21), (7, 3)], u, stroke)
             icon_strokes(mut ctx, [(16, 3), (16, 8), (21, 8)], u, stroke)
             icon_strokes(mut ctx, [(3, 7), (3, 21)], u, stroke)
         }
+        "contrast" => {
+            ctx.arc(ui.canvas.Pt.new(12.0 * u, 12.0 * u), 9.0 * u, 0.0, 6.2832, stroke)
+            icon_strokes(mut ctx, [(12, 3), (12, 21)], u, stroke)
+            icon_strokes(mut ctx, [(15, 5), (15, 19)], u, stroke)
+            icon_strokes(mut ctx, [(18, 7), (18, 17)], u, stroke)
+        }
         "search" => {
             icon_strokes(mut ctx, [(16, 16), (22, 22)], u, stroke)
-            icon_strokes(mut ctx, [(17, 10), (16, 6), (13, 3), (9, 3), (5, 4), (3, 8), (3, 12), (5, 15), (9, 17), (13, 17), (16, 14), (17, 10)], u, stroke)
+            ctx.arc(ui.canvas.Pt.new(10.0 * u, 10.0 * u), 7.0 * u, 0.0, 6.2832, stroke)
         }
         "terminal" => {
             icon_strokes(mut ctx, [(2, 4), (22, 4), (22, 20), (2, 20), (2, 4)], u, stroke)
@@ -109,4 +120,3 @@ priv fn paint_serum_icon(mut ctx: ui.canvas.Ctx, icon: str, size: f32, rgb: u32)
 priv fn serum_icon(mut v: ui.View<Action>, key: str, icon: str, size: f32, rgb: u32) {
     v.canvas(key, ui.Size { w: size, h: size }) { mut ctx, _ => paint_serum_icon(mut ctx, icon, size, rgb) }
 }
-
