@@ -36,7 +36,7 @@ priv fn chrome_edge(pa: SerumTheme) -> u32 {
     for candidate in colors {
         let ratio = std.num.min(chrome_contrast(candidate, pa.bg),
             std.num.min(chrome_contrast(candidate, side), chrome_contrast(candidate, pa.surface)))
-        if ratio >= 1.25 && chrome_contrast(candidate, pa.bg) <= 2.4 { return candidate }
+        if ratio >= 1.75 && chrome_contrast(candidate, pa.bg) <= 3.8 { return candidate }
         if ratio > best_ratio { best_ratio = ratio; best = candidate }
     }
     best
@@ -53,12 +53,13 @@ priv fn chrome_type(mut v: ui.View<Action>, rgb: u32, pt: f32) -> ui.StyleId {
 }
 
 priv fn chrome_action_button(mut v: ui.View<Action>, key: str, label: str, w: ui.Sizing, h: ui.Sizing,
-    style: ui.StyleId, rgb: u32, pt: f32, move action: Action) {
+    style: ui.StyleId, rgb: u32, pt: f32, move action: Action, icon: str = "") {
     let text = chrome_type(mut v, rgb, pt)
-    v.row(key, ui.Box { w, h, style, align: .Center, justify: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+    v.row(key, ui.Box { w, h, style, align: .Center, justify: .Center, gap: 5.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
         v.on_click(move action)
         v.describe_label(label)
         v.describe_click_label(label)
+        if !icon.is_empty() { serum_icon(mut v, "icon", icon, 14.0, rgb) }
         v.text_box("label", label, .Hug, .Hug, text)
     }
 }
@@ -84,9 +85,9 @@ priv fn chrome_toolbar(s: Editor, mut v: ui.View<Action>) {
     let title = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
     let text = chrome_type(mut v, pa.muted, 13.0)
     let control = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
-        font: ui.Font.sized(13.0, 0), text_align: .Some(.Center), border_w: 1.0, border: .Some(color(chrome_edge(pa))), pad: ui.Insets.xy(12.0, 0.0), radius: 5.0 })
+        font: ui.Font.sized(13.0, 0), text_align: .Some(.Center), border_w: 1.0, border: .Some(color(chrome_edge(pa))), pad: ui.Insets.xy(12.0, 0.0), radius: 3.0 })
     let primary = v.style(ui.Style { hover_bg: .Some(color(serum_mix(pa.accent, pa.on_accent, 0.12))), color: .Some(color(pa.on_accent)), bg: .Some(color(pa.accent)),
-        font: ui.Font.sized(14.0, 0), text_align: .Some(.Center), pad: ui.Insets.xy(15.0, 0.0), radius: 5.0 })
+        font: ui.Font.sized(14.0, 0), text_align: .Some(.Center), pad: ui.Insets.xy(15.0, 0.0), radius: 3.0 })
     let height = ui.Sizing.Fixed { pt: 32.0 }
     v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, style: surface,
         align: .Center, gap: if compact { 5.0 } else { 10.0 }, pad: ui.Insets.xy(if compact { 6.0 } else { 14.0 }, 0.0) }) { mut v =>
@@ -103,7 +104,7 @@ priv fn chrome_toolbar(s: Editor, mut v: ui.View<Action>) {
             if !compact { v.text_box("prompt", if wide { "Find a command" } else { "Commands" }, .Hug, .Hug, text) }
         }
         v.spacer("right", .Fill, .Hug)
-        if s.doc.dirty && !s.merge.open { chrome_action_button(mut v, "save", "Save", .Hug, height, control, pa.text, 13.0, .Save) }
+        if s.doc.dirty && !s.merge.open { chrome_action_button(mut v, "save", "Save", .Hug, height, control, pa.text, 13.0, .Save, "save") }
         if compact {
             v.row("theme-button", ui.Box { w: .Fixed { pt: 36.0 }, h: height, style: control, align: .Center, justify: .Center }) { mut v =>
                 v.on_click(.Theme(.Toggle))
@@ -124,7 +125,7 @@ priv fn chrome_toolbar(s: Editor, mut v: ui.View<Action>) {
 priv fn chrome_rail_button(s: Editor, mut v: ui.View<Action>, icon: str, label: str, active: bool, move action: Action) {
     let pa = s.themes.active
     let style = v.style(ui.Style { bg: .Some(color(if active { pa.selected } else { pa.rail })), hover_bg: .Some(color(pa.hover)),
-        border_w: if active { 1.0 } else { 0.0 }, border: .Some(color(serum_mix(pa.selected, pa.accent, 0.40))), radius: 5.0 })
+        border_w: if active { 1.0 } else { 0.0 }, border: .Some(color(serum_mix(pa.selected, pa.accent, 0.40))), radius: 3.0 })
     v.row(icon, ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 38.0 }, style, align: .Center, justify: .Center }) { mut v =>
         v.on_click(move action)
         v.describe_click_label(label)

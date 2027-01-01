@@ -3,7 +3,7 @@ namespace serumapp
 priv fn settings_stepper(pa: SerumTheme, label: str, value: u64, min: u64, max: u64, size: bool, mut v: ui.View<Action>) {
     let body = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     let value_style = v.style(ui.Style { color: .Some(color(pa.title)), text_align: .Some(.Center), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
-    let button = v.style(ui.Style { bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)), radius: 5.0,
+    let button = v.style(ui.Style { bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)), radius: 3.0,
         text_align: .Some(.Center), border: .Some(color(chrome_edge(pa))), border_w: 1.0,
         color: .Some(color(pa.text)), font: ui.Font.sized(17.0, ui.FACE_REGULAR) })
     let side = ui.Sizing.Fixed { pt: 32.0 }
@@ -22,10 +22,10 @@ priv fn settings_stepper(pa: SerumTheme, label: str, value: u64, min: u64, max: 
 }
 
 priv fn settings_preview(pa: SerumTheme, prefs: EditorPrefs, mut v: ui.View<Action>) {
-    let panel = v.style(ui.Style { bg: .Some(color(pa.rail)), border: .Some(color(chrome_edge(pa))), border_w: 1.0, radius: 9.0 })
+    let panel = v.style(ui.Style { bg: .Some(color(pa.rail)), border: .Some(color(chrome_edge(pa))), border_w: 1.0, radius: 0.0 })
     let label = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
     let small = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-    let sample = v.style(ui.Style { bg: .Some(color(pa.bg)), radius: 5.0 })
+    let sample = v.style(ui.Style { bg: .Some(color(pa.bg)), radius: 0.0 })
     let height = ui.Sizing.Fixed { pt: prefs.line_height.to_f32() }
     let font = ui.Font.sized(prefs.font_size.to_f32(), prefs.font)
     let numbers = v.style(ui.Style { color: .Some(color(pa.muted)), font })
@@ -66,11 +66,11 @@ priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_wi
     let body = v.style(ui.Style { color: .Some(color(pa.text)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     let muted = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     let input = v.style(ui.Style { color: .Some(color(pa.text)), caret_ink: .Some(color(pa.accent)), bg: .Some(color(pa.control)),
-        border: .Some(color(chrome_edge(pa))), border_w: 1.0, pad: ui.Insets.xy(10.0, 7.0), radius: 7.0, font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+        border: .Some(color(chrome_edge(pa))), border_w: 1.0, pad: ui.Insets.xy(10.0, 7.0), radius: 3.0, font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     let chip = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
-        radius: 5.0 })
+        radius: 3.0 })
     let active = v.style(ui.Style { color: .Some(color(pa.accent)), bg: .Some(color(pa.selected)), border_w: 1.0, border: .Some(color(pa.accent)),
-        radius: 5.0 })
+        radius: 3.0 })
     let height = ui.Sizing.Fixed { pt: 34.0 }
     v.row("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if !narrow {

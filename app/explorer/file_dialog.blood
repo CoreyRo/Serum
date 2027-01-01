@@ -122,13 +122,13 @@ priv fn file_update(mut s: Editor, move action: FileAction, mut cmds: ui.Cmds<Ac
 }
 
 priv fn file_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
-    let panel = v.style(ui.Style { bg: .Some(color(pa.surface)), radius: 6.0 })
+    let panel = v.style(ui.Style { bg: .Some(color(pa.surface)), radius: 0.0 })
     let label = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, 18) })
     let note = v.style(ui.Style { color: .Some(color(if s.file.issue.is_empty() { pa.muted } else { pa.warning })),
         font: ui.Font.sized(13.0, 18) })
     let control = v.style(ui.Style { bg: .Some(color(pa.control)), color: .Some(color(pa.text)), caret_ink: .Some(color(pa.accent)), hover_bg: .Some(color(pa.hover)),
-        radius: 5.0, pad: ui.Insets.xy(9.0, 5.0), font: ui.Font.sized(14.0, 18) })
-    let primary = v.style(ui.Style { bg: .Some(color(pa.accent)), color: .Some(color(pa.on_accent)), radius: 5.0,
+        radius: 3.0, pad: ui.Insets.xy(9.0, 5.0), font: ui.Font.sized(14.0, 18) })
+    let primary = v.style(ui.Style { bg: .Some(color(pa.accent)), color: .Some(color(pa.on_accent)), radius: 3.0,
         pad: ui.Insets.xy(12.0, 5.0), font: ui.Font.sized(14.0, 18) })
     let title = if s.file.folder { "Open Folder" } else { "New File" }
     let hint = if s.file.folder { "Folder path" } else { "File name" }

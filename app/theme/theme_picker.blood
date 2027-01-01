@@ -42,9 +42,9 @@ priv fn theme_action(mut s: Editor, move change: ThemeAction) needs { std.sys.Fs
 
 priv fn theme_button(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
     let style = v.style(ui.Style { bg: .Some(color(if s.theme_open { pa.selected } else { pa.control })),
-        hover_bg: .Some(color(pa.hover)), border: .Some(color(chrome_edge(pa))), border_w: 1.0, radius: 5.0 })
+        hover_bg: .Some(color(pa.hover)), border: .Some(color(chrome_edge(pa))), border_w: 1.0, radius: 3.0 })
     let label = if s.themes.follow { "Theme: Follow Sinus" } else { "Color theme" }
-    chrome_action_button(mut v, "theme-button", label, .Hug, .Fixed { pt: 32.0 }, style, pa.text, 14.0, .Theme(.Toggle))
+    chrome_action_button(mut v, "theme-button", label, .Hug, .Fixed { pt: 32.0 }, style, pa.text, 14.0, .Theme(.Toggle), "contrast")
     v.describe_click_label("Color theme: ${pa.name} by ${pa.author}")
 }
 
@@ -54,9 +54,9 @@ priv fn theme_picker(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
     let text = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     let muted = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     let button = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)),
-        hover_bg: .Some(color(pa.hover)), radius: 5.0, text_align: .Some(.Center), pad: ui.Insets.xy(10.0, 0.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+        hover_bg: .Some(color(pa.hover)), radius: 3.0, text_align: .Some(.Center), pad: ui.Insets.xy(10.0, 0.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     let selected = v.style(ui.Style { color: .Some(color(pa.on_accent)), bg: .Some(color(pa.accent)),
-        radius: 5.0, text_align: .Some(.Center), pad: ui.Insets.xy(10.0, 0.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+        radius: 3.0, text_align: .Some(.Center), pad: ui.Insets.xy(10.0, 0.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     let height = ui.Sizing.Fixed { pt: 30.0 }
     let themes = s.themes
     let page = s.theme_page
@@ -81,7 +81,7 @@ priv fn theme_picker(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
             let theme = themes.choices[i]
             let chosen = !themes.follow && theme.name == pa.name && theme.author == pa.author
             let preview = v.style(ui.Style { bg: .Some(color(theme.bg)), color: .Some(color(theme.text)),
-                radius: 5.0, font: ui.Font.sized(14.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0), border: .Some(color(chrome_edge(theme))), border_w: 1.0 })
+                radius: 3.0, font: ui.Font.sized(14.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0), border: .Some(color(chrome_edge(theme))), border_w: 1.0 })
             v.row("theme-$i", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
                 v.text_box("name", theme.name, .Fill, height, preview)
                 v.text_box("author", theme.author, .Fill, .Hug, muted)

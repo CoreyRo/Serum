@@ -83,7 +83,7 @@ priv fn terminal_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
     let text = v.style(ui.Style { color: .Some(color(pa.text)), font: ui.Font.sized(13.0, 18) })
     let muted = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(12.0, 18) })
     let control = v.style(ui.Style { bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)), color: .Some(color(pa.text)),
-        font: ui.Font.sized(13.0, 18), radius: 4.0, pad: ui.Insets.xy(6.0, 3.0) })
+        font: ui.Font.sized(13.0, 18), radius: 2.0, pad: ui.Insets.xy(6.0, 3.0) })
     let divider = v.style(ui.Style { bg: .Some(color(pa.line)) })
     let height = ui.Sizing.Fixed { pt: 27.0 }
     let id = term.id

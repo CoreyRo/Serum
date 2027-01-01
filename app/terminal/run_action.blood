@@ -78,11 +78,11 @@ priv fn run_update(mut s: Editor, move change: RunAction, requests: std.sync.Cha
 
 priv fn run_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
     if !s.run.open { return }
-    let style = v.style(ui.Style { bg: .Some(color(pa.surface)), radius: 7.0 })
+    let style = v.style(ui.Style { bg: .Some(color(pa.surface)), radius: 0.0 })
     let title = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(16.0, 16) })
     let text = v.style(ui.Style { color: .Some(color(pa.text)), font: ui.Font.sized(13.0, 18) })
-    let btn = v.style(ui.Style { bg: .Some(color(pa.control)), color: .Some(color(pa.text)), radius: 5.0, pad: ui.Insets.xy(8.0, 5.0) })
-    let selected = v.style(ui.Style { bg: .Some(color(pa.selected)), color: .Some(color(pa.accent)), radius: 5.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let btn = v.style(ui.Style { bg: .Some(color(pa.control)), color: .Some(color(pa.text)), radius: 3.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let selected = v.style(ui.Style { bg: .Some(color(pa.selected)), color: .Some(color(pa.accent)), radius: 3.0, pad: ui.Insets.xy(8.0, 5.0) })
     v.col("run-review", ui.Box { style, w: .Fill, gap: 5.0, pad: ui.Insets.all(9.0) }) { mut v =>
         v.text_box("title", "Review Blood command", .Fill, .Hug, title)
         v.text_box("folder", "Working folder · ${s.run.folder}", .Fill, .Hug, text)
