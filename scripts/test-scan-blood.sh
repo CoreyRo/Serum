@@ -25,7 +25,7 @@ fixture_metadata() {
 }
 
 mkdir -p "$fixtures/good" "$fixtures/high/.github/workflows" "$fixtures/incomplete" "$fixtures/empty"
-printf 'Package { name: "fixture", version: "1.0.0", toolchain: "0.0.29", entry: "fixture.main" }\n' > "$fixtures/good/package.blood"
+printf 'Package { name: "fixture", version: "1.0.0", toolchain: "0.0.30", entry: "fixture.main" }\n' > "$fixtures/good/package.blood"
 printf 'namespace fixture\npub fn main() -> u8 { 0 }\n' > "$fixtures/good/main.blood"
 for folder in good high incomplete; do fixture_metadata "$fixtures/$folder"; done
 cp -- "$fixtures/good/"{package.blood,main.blood} "$fixtures/high/"
@@ -40,7 +40,7 @@ expect 1 'high severity' "$fixtures/high"
 expect 3 'required source unavailable' "$fixtures/incomplete"
 # Verify the workspace root covers the library as well as the runnable application.
 mkdir -p "$fixtures/workspace/"{app,core}
-printf 'Workspace { toolchain: "0.0.29", members: ["app", "core"] }\n' > "$fixtures/workspace/workspace.blood"
+printf 'Workspace { toolchain: "0.0.30", members: ["app", "core"] }\n' > "$fixtures/workspace/workspace.blood"
 for member in app core; do
     printf 'Package { name: "%s", version: "1.0.0" }\n' "$member" > "$fixtures/workspace/$member/package.blood"
     printf 'namespace %s\npub fn main() -> u8 { 0 }\n' "$member" > "$fixtures/workspace/$member/main.blood"
