@@ -21,8 +21,6 @@ priv fn language_hover_word(s: Editor, scene: ui.Scene<Action>) -> str {
                     let b = table.stops[j]
                     if x < std.num.min(a.x,b.x) || x >= std.num.max(a.x,b.x) { continue }
                     let col = std.num.min(a.byte,b.byte)
-                    let text = s.fields[i].value
-                    if col >= text.len() || !(source_letter(text.byte(col)) || source_digit(text.byte(col))) { return "" }
                     if serum.language_hit_at(s.language.index, s.doc.path, i, col) is .Some(hit) && col < hit.column+hit.name.len() {
                         return hit.name.clone()
                     }

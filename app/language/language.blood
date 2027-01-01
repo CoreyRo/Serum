@@ -45,20 +45,20 @@ priv fn language_refresh(mut s: Editor, force: bool) needs { std.sys.Fs } {
     }
 }
 
-priv fn language_prefix(line: str, caret: u64) -> str {
-    if caret > line.len() || line.floor_char_boundary(caret) != caret { return "" }
-    let start = caret
-    while start > 0 && (source_letter(line.byte(start-1)) || source_digit(line.byte(start-1))) { start -= 1 }
-    if start == caret || !source_letter(line.byte(start)) { return "" }
-    line[start..caret].clone()
+priv fn language_prefix(s: Editor, caret: u64) -> str {
+    if caret == 0 { return "" }
+    let .Some(hit) = serum.language_hit_at(s.language.index, s.doc.path, s.active_line, caret-1) else { return "" }
+    let length = caret-hit.column
+    if length > hit.name.len() { return "" }
+    hit.name[0..length].clone()
 }
 
 priv fn language_suggest(mut s: Editor, explicit: bool) {
     let field = s.fields[s.active_line]
     if !field.selection.is_empty() || !field.marked_line.is_empty() { return }
     let caret = field.selection.caret
-    let prefix = language_prefix(field.value, caret)
-    if prefix.is_empty() || serum.language_hit_at(s.language.index, s.doc.path, s.active_line, caret-1).is_none() { return }
+    let prefix = language_prefix(s, caret)
+    if prefix.is_empty() { return }
     let items = serum.language_completions(s.language.index, prefix)
     for hit in items {
         if hit.name != prefix { s.language.rows.push(hit.clone()) }
@@ -128,7 +128,8 @@ priv fn language_replace(mut s: Editor, line: u64, start: u64, end: u64, value: 
 priv fn language_open_hit(mut s: Editor, hit: serum.LanguageHit, mut cmds: ui.Cmds<Action>) needs { std.sys.Fs } {
     if hit.path != s.doc.path { open_editor_path(mut s, hit.path) }
     if s.doc.path != hit.path { return }
-    if hit.line >= s.doc.lines.len() || !source_at(s.doc.lines[hit.line], hit.column, hit.name) {
+    if hit.line >= s.doc.lines.len() || !source_at(s.doc.lines[hit.line], hit.column, hit.name) ||
+        serum.language_word(s.doc.lines[hit.line], hit.column) != hit.name {
         s.status = "This location changed. Run the search again."
         language_clear(mut s.language)
         return
@@ -170,11 +171,11 @@ priv fn language_update(mut s: Editor, move action: LanguageAction, mut cmds: ui
                 let field = s.fields[s.active_line]
                 let caret = field.selection.caret
                 if s.active_line != s.language.line || !field.selection.is_empty() || caret != s.language.caret { return }
-                let prefix = language_prefix(field.value, caret)
+                let prefix = language_prefix(s, caret)
                 if prefix.is_empty() || prefix != s.language.prefix { return }
-                let end = caret
-                while end < field.value.len() && (source_letter(field.value.byte(end)) || source_digit(field.value.byte(end))) { end += 1 }
-                language_replace(mut s, s.active_line, caret-prefix.len(), end, hit.name, mut cmds)
+                let start = caret-prefix.len()
+                let end = start+serum.language_word(field.value, start).len()
+                language_replace(mut s, s.active_line, start, end, hit.name, mut cmds)
             } else {
                 language_open_hit(mut s, hit, mut cmds)
             }
