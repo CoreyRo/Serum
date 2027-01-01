@@ -123,6 +123,28 @@ test "Standalone terminal panel separates shell entry from read-only command out
     assert scene.rect_of(panel.child("input-divider")).is_none() && scene.rect_of(panel.child("toolbar-divider")).is_some()
 }
 
+test "Standalone terminal reports the exit code when the PTY closes before the process exits" {
+    provide { std.sys.Host, pty.PtySys } {
+        if std.path.host_flavor() is .Windows { return }
+        let child = pty.Pty.spawn("/bin/sh", ["-c",
+            "trap '' HUP; printf 'final output'; exec </dev/null >/dev/null 2>&1; sleep 0.2; exit 17"], pty.SpawnOptions {})?
+        let requests = std.sync.Channel.unbounded<TerminalRequest>()
+        defer std.sync.Channel.release(move requests)
+        let replies = std.sync.Channel.unbounded<TerminalNotice>()
+        defer std.sync.Channel.release(move replies)
+        terminal_session(move child, 42, true, requests, replies)
+        let closed = false
+        while replies.try_recv() is .Ok(update) {
+            if update.closed {
+                assert update.screen.contains("final output")
+                assert update.status == "Command exited with code 17."
+                closed = true
+            }
+        }
+        assert closed
+    }
+}
+
 test "Standalone terminal executes reviewed Blood check in a fresh project without a shell" {
     provide { std.sys.Host, pty.PtySys, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("serum-blood-check")?
