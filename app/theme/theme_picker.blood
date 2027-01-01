@@ -1,31 +1,38 @@
 namespace serumapp
 
-priv enum ThemeAction { Toggle, Page(u64), Choose(u64), Follow }
+priv enum ThemeAction { Toggle, Dismiss, Focus(u64), Choose(u64), Follow }
 
 priv fn theme_action(mut s: Editor, move change: ThemeAction) needs { std.sys.Fs, std.sys.Env } {
     if s.confirm { return }
     let choice: Option<SerumTheme> = .None
     match move change {
+        .Dismiss => { s.theme_open = false; return }
         .Toggle => {
+            s.run.open = false
+            s.popup_anchor = .None
             s.theme_open = !s.theme_open
-            s.theme_page = 0
+            s.theme_cursor = 0
+            s.theme_reveal = s.theme_open
             if s.theme_open && !s.themes.follow {
                 for i in 0..s.themes.choices.len() {
                     let item = s.themes.choices[i]
                     if item.name == s.themes.active.name && item.author == s.themes.active.author {
-                        s.theme_page = i / 4
+                        s.theme_cursor = i + 1
                         break
                     }
                 }
             }
             return
         }
-        .Page(page) => {
-            if s.theme_open && page < (s.themes.choices.len()+3)/4 { s.theme_page = page }
+        .Focus(row) => {
+            if s.theme_open && row <= s.themes.choices.len() {
+                s.theme_cursor = row
+                s.theme_reveal = true
+            }
             return
         }
         .Choose(i) => {
-            if !s.theme_open || i >= s.themes.choices.len() || i/4 != s.theme_page { return }
+            if !s.theme_open || i >= s.themes.choices.len() { return }
             choice = .Some(s.themes.choices[i].clone())
         }
         .Follow => if !s.theme_open { return }
@@ -40,54 +47,61 @@ priv fn theme_action(mut s: Editor, move change: ThemeAction) needs { std.sys.Fs
     s.theme_open = false
 }
 
-priv fn theme_button(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
-    let style = v.style(ui.Style { bg: .Some(color(if s.theme_open { pa.selected } else { pa.control })),
-        hover_bg: .Some(color(pa.hover)), radius: 3.0 })
-    let label = if s.themes.follow { "Theme: Follow Sinus" } else { "Color theme" }
-    chrome_action_button(mut v, "theme-button", label, .Hug, .Fixed { pt: 32.0 }, style, pa.text, 14.0, .Theme(.Toggle), "contrast")
+priv fn theme_button(pa: SerumTheme, _s: Editor, mut v: ui.View<Action>) {
+    toolbar_action(mut v, "theme-button", "Theme", "contrast", pa, .Theme(.Toggle))
     v.describe_click_label("Color theme: ${pa.name} by ${pa.author}")
+}
+
+priv fn theme_list_key() -> ui.Id {
+    ui.key("serum").child("theme-overlay").child("position").child("theme-picker")
+}
+
+priv fn theme_row(row: u64, name: str, by: str, active: bool, pa: SerumTheme, mut v: ui.View<Action>) {
+    let style = v.style(ui.Style {
+        bg: .Some(color(if active { serum_mix(pa.surface, pa.title, 0.06) } else { pa.surface })),
+        hover_bg: .Some(color(serum_mix(pa.surface, pa.title, 0.10))), radius: 6.0 })
+    let ink = chrome_type(mut v, pa.title, 14.0)
+    let detail = chrome_type(mut v, pa.muted, 13.0)
+    v.row("choice-$row", ui.Box { w: .Fill, h: .Hug, min_h: 34.0, style, gap: 6.0,
+        align: .Center, pad: ui.Insets.xy(8.0, 5.0) }) { mut v =>
+        v.on_click(if row == 0 { .Theme(.Follow) } else { .Theme(.Choose(row-1)) })
+        v.describe_label("$name · $by")
+        v.describe_click_label("$name · $by")
+        v.describe(ui.SELECTABLE | (if active { ui.SELECTED } else { 0u8 }), "")
+        if active { serum_icon(mut v, "check", "check", 14.0, pa.title) }
+        else { v.spacer("indent", .Fixed { pt: 14.0 }, .Hug) }
+        v.text_box("name", name, .Hug, .Hug, ink)
+        v.text_box("author", "·  $by", .Fill, .Hug, detail)
+    }
 }
 
 priv fn theme_picker(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
     if s.confirm { return }
-    let panel = v.style(ui.Style { bg: .Some(color(pa.surface)), border: .Some(color(chrome_edge(pa))), border_w: 1.0 })
-    let text = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
-    let muted = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-    let button = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)),
-        hover_bg: .Some(color(pa.hover)), radius: 3.0, text_align: .Some(.Center), pad: ui.Insets.xy(10.0, 0.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
-    let selected = v.style(ui.Style { color: .Some(color(pa.on_accent)), bg: .Some(color(pa.accent)),
-        radius: 3.0, text_align: .Some(.Center), pad: ui.Insets.xy(10.0, 0.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
-    let height = ui.Sizing.Fixed { pt: 30.0 }
     let themes = s.themes
-    let page = s.theme_page
-    let first = page * 4
-    let end = std.num.min(first + 4, themes.choices.len())
-    v.col("theme-picker", ui.Box { style: panel, pad: ui.Insets.all(10.0), gap: 6.0 }) { mut v =>
-        v.row("header", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            v.text_box("heading", "Color theme", .Hug, .Hug, text)
-            v.button_box("follow", "Follow Sinus", .Hug, height, if themes.follow { selected } else { button }, .Theme(.Follow))
-            v.describe_click_label("Reset Serum to the Sinus theme: ${themes.parent.name}")
-            v.text_box("parent", themes.parent.name, .Fill, .Hug, muted)
-            if themes.choices.len() > 4 {
-                if page > 0 { v.button_box("back", "Previous", .Hug, height, button, .Theme(.Page(page-1))) }
-                v.text_box("count", "${page+1} / ${(themes.choices.len()+3)/4}", .Hug, .Hug, muted)
-                if end < themes.choices.len() { v.button_box("more", "Next", .Hug, height, button, .Theme(.Page(page+1))) }
-            }
-            v.button_box("done", "Done", .Hug, height, button, .Theme(.Toggle))
-        }
-        chrome_divider(pa, mut v, "header-edge", false)
-        for i in first..end {
-            if i > first { chrome_divider(pa, mut v, "choice-edge-$i", false) }
-            let theme = themes.choices[i]
-            let chosen = !themes.follow && theme.name == pa.name && theme.author == pa.author
-            let preview = v.style(ui.Style { bg: .Some(color(theme.bg)), color: .Some(color(theme.text)),
-                radius: 3.0, font: ui.Font.sized(14.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0), border: .Some(color(chrome_edge(theme))), border_w: 1.0 })
-            v.row("theme-$i", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-                v.text_box("name", theme.name, .Fill, height, preview)
-                v.text_box("author", theme.author, .Fill, .Hug, muted)
-                v.button_box("choose", if chosen { "Selected" } else { "Apply" }, .Fixed { pt: 92.0 }, height,
-                    if chosen { selected } else { button }, .Theme(.Choose(i)))
-                v.describe_click_label("Apply ${theme.name} by ${theme.author} in Serum")
+    let panel = popup_panel(pa, mut v)
+    let shield = popup_shield(mut v)
+    let font = ui.Font.sized(14.0, ui.FACE_REGULAR)
+    let widest = v.measure_text("Follow Sinus  ·  ${themes.parent.name}", font)
+    for theme in themes.choices {
+        widest = std.num.max(widest, v.measure_text("${theme.name}  ·  ${theme.author}", font))
+    }
+    let count = themes.choices.len()+1
+    let extent = 14.0 + count.to_f32()*36.0
+    let rect = popup_placement(s, std.num.clamp(widest+64.0, 252.0, 404.0), std.num.min(extent, 338.0), mut v)
+    v.stack("theme-overlay", ui.Box { w: .Fill, h: .Fill, style: shield }) { mut v =>
+        popup_dismiss(mut v, .Theme(.Dismiss))
+        v.key(.Escape, ui.Mods {}, .Theme(.Dismiss))
+        v.key(.Up, ui.Mods {}, .Theme(.Focus(if s.theme_cursor == 0 { count-1 } else { s.theme_cursor-1 })))
+        v.key(.Down, ui.Mods {}, .Theme(.Focus((s.theme_cursor+1)%count)))
+        v.col("position", ui.Box { pad: ui.Insets { left: rect.x, top: rect.y } }) { mut v =>
+            v.scroll("theme-picker", ui.Box { w: .Fixed { pt: rect.w }, h: .Hug, max_h: std.num.min(rect.h, 338.0),
+                style: panel, pad: ui.Insets.all(7.0), gap: 2.0 }) { mut v =>
+                theme_row(0, "Follow Sinus", themes.parent.name, themes.follow, pa, mut v)
+                for i in 0..themes.choices.len() {
+                    let theme = themes.choices[i]
+                    let active = !themes.follow && theme.name == pa.name && theme.author == pa.author
+                    theme_row(i+1, theme.name, theme.author, active, pa, mut v)
+                }
             }
         }
     }

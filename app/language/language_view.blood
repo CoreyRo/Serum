@@ -35,7 +35,7 @@ priv fn language_hover_hit(s: Editor, scene: ui.Scene<Action>) -> Option<serum.L
 priv fn language_hover(mut s: Editor, scene: ui.Scene<Action>) -> bool {
     let hint = ""
     if !s.language.mode.is_empty() { return false }
-    if language_enabled(s) && s.language.ready && language_hover_hit(s, scene) is .Some(hit) {
+    if language_enabled(s) && source_syntax(s.doc.path).blood && s.language.ready && language_hover_hit(s, scene) is .Some(hit) {
         if s.language.hovered is .Some(old) && old.line == hit.line && old.column == hit.column && old.path == hit.path {
             return false
         }
@@ -91,6 +91,13 @@ priv fn language_view(s: Editor, pa: SerumTheme, mut v: ui.View<Action>) {
             if first > 0 { v.button_box("back", "Previous", .Hug, .Hug, button, .Language(.Page(g, false))) }
             if first+4 < count { v.button_box("more", "Next", .Hug, .Hug, button, .Language(.Page(g, true))) }
             v.button_box("close", "Close", .Hug, .Hug, button, .Language(.Dismiss))
+        }
+        if lang.mode == "Rename Symbol" && lang.verified {
+            v.row("rename", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                v.field("name", "New symbol name", lang.rename, ui.FieldSpec { style: text, h: .Fixed { pt: 30.0 } },
+                    { move name => Action.Language(.RenameInput(g, move name)) })
+                v.button_box("apply", "Apply to drafts", .Hug, .Fixed { pt: 30.0 }, button, .Language(.ApplyRename(g)))
+            }
         }
         for i in first..std.num.min(first+4, count) {
             if lang.mode == "Diagnostics" {

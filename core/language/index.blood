@@ -2,7 +2,7 @@ namespace serum
 
 // All positions are zero-based UTF-8 byte positions, matching Document.
 pub struct LanguageHit { path: str, name: str, kind: str, signature: str, line: u64, column: u64 }
-pub struct WorkspaceIndex { hits: Vec<LanguageHit> = [], truncated: bool = false }
+pub struct WorkspaceIndex { files: Vec<str> = [], hits: Vec<LanguageHit> = [], truncated: bool = false }
 
 priv fn language_initial(c: u8) -> bool {
     c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
@@ -169,7 +169,8 @@ pub fn language_index(root: str, drafts: [Document]) -> WorkspaceIndex needs { s
     while cursor < folders.len() {
         let folder = folders[cursor].clone()
         cursor += 1
-        for file in project_list(base, folder) {
+        let .Some(children) = project_list_checked(base,folder) else { idx.truncated = true; continue }
+        for file in children {
             entries += 1
             if entries > 8192 { idx.truncated = true; return idx }
             if file.dir {
@@ -178,10 +179,12 @@ pub fn language_index(root: str, drafts: [Document]) -> WorkspaceIndex needs { s
                 folders.push(file.path.clone())
                 continue
             }
+            if file.name == "package.lock" { idx.files.push(file.path.clone()); continue }
             if !file.name.ends_with(".blood") { continue }
+            idx.files.push(file.path.clone())
             files += 1
             if files > 512 || bytes >= 8388608 || idx.hits.len() >= 32768 { idx.truncated = true; return idx }
-            if !project_allowed(base, file.path, false) { continue }
+            if !project_allowed(base, file.path, false) { idx.truncated = true; continue }
             let overlaid = for doc in drafts {
                 if doc.path != file.path { continue }
                 for row in doc.lines { bytes += row.len() + 1 }
@@ -190,7 +193,7 @@ pub fn language_index(root: str, drafts: [Document]) -> WorkspaceIndex needs { s
                 break true
             } else { false }
             if overlaid { continue }
-            let .Some(text) = project_read(base, file.path) else { continue }
+            let .Some(text) = project_read(base, file.path) else { idx.truncated = true; continue }
             bytes += text.len()
             if bytes > 8388608 { idx.truncated = true; return idx }
             language_add(mut idx, file.path, source_lines(text))

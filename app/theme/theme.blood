@@ -1,16 +1,29 @@
 namespace serumapp
 
 // Sinus publishes only Appearance.theme, author and saved theme colors.
-// Keep the standalone defaults in sync with the built-in Blood palette.
+// Keep the standalone defaults in sync with the built-in Material Dark+ palette.
 priv struct SerumTheme {
-    name: str = "Blood", author: str = "Sinus"
-    bg: u32 = 0x0a0a0a, rail: u32 = 0x101010, surface: u32 = 0x171717
-    control: u32 = 0x202020, selected: u32 = 0x351319, hover: u32 = 0x2c1a1e, line: u32 = 0x333333
-    text: u32 = 0xe3e1dd, title: u32 = 0xf2f2f2, muted: u32 = 0xa6a3a2
-    accent: u32 = 0xff4057, on_accent: u32 = 0x080808, warning: u32 = 0xff896f
-    keyword: u32 = 0xff4057, string: u32 = 0xe9b873, number: u32 = 0xe9b873
-    comment: u32 = 0x948f91, function: u32 = 0xe3e1dd
-    type_name: u32 = 0xc3aa94, operator: u32 = 0xa69f9e, property: u32 = 0xe3e1dd
+    name: str = "Material Dark+", author: str = "SteveSevetS"
+    bg: u32 = 0x1e1e1e, rail: u32 = 0x1e1e1e, surface: u32 = 0x252526
+    control: u32 = 0x2b2b2b, selected: u32 = 0x333333, hover: u32 = 0x282828, line: u32 = 0x737373
+    text: u32 = 0xeeffff, title: u32 = 0xffffff, muted: u32 = 0xa5afb0
+    accent: u32 = 0x007acc, on_accent: u32 = 0xffffff, warning: u32 = 0xff5370
+    keyword: u32 = 0x569cd6, string: u32 = 0xce9178, number: u32 = 0xb5cea8
+    comment: u32 = 0x6a9955, function: u32 = 0xdcdcaa
+    type_name: u32 = 0x4ec9b0, operator: u32 = 0xd4d4d4, property: u32 = 0x9cdcfe
+}
+
+// Selected text needs stronger contrast than a toolbar mark or a fill.
+priv fn selected_ink(pa: SerumTheme) -> u32 {
+    if chrome_contrast(pa.selected, pa.accent) >= 4.5 { return pa.accent }
+    if chrome_contrast(pa.selected, pa.property) >= 4.5 { return pa.property }
+    pa.text
+}
+
+// Blood inherits every Material Dark+ role except the three blues.
+priv fn blood_theme() -> SerumTheme {
+    SerumTheme { name: "Blood", author: "Sinus",
+        accent: 0xcc2740, keyword: 0xef7789, property: 0xffb1ba }
 }
 
 priv struct SerumThemes {
@@ -31,7 +44,7 @@ priv struct SharedTheme {
 
 @derive(std.Json)
 priv struct SharedAppearance {
-    theme: str = "Blood", author: str = "Sinus", saved: Vec<SharedTheme> = []
+    theme: str = "", author: str = "", saved: Vec<SharedTheme> = []
 }
 
 priv fn serum_theme_folder(parent: bool) -> str needs { std.sys.Env } {
@@ -143,7 +156,7 @@ priv fn serum_palette(item: SharedTheme) -> Option<SerumTheme> {
 priv fn serum_themes() -> SerumThemes needs { std.sys.Fs, std.sys.Env } {
     let shared = std.json.decode<SharedAppearance>(theme_read(true)) ?? SharedAppearance {}
     let chosen = std.json.decode<ThemeRef>(theme_read(false)) ?? ThemeRef {}
-    let result = SerumThemes { choices: [SerumTheme {}] }
+    let result = SerumThemes { choices: [SerumTheme {}, blood_theme()] }
     let dark = SharedTheme { name: "One Dark Pro", author: "binaryify", background: "#282C34",
         foreground: "#ABB2BF", accent: "#61AFEF", sidebar: "#21252B", panel: "#2C313C" }
     if serum_palette(dark) is .Some(theme) { result.choices.push(move theme) }

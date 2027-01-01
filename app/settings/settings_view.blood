@@ -69,7 +69,8 @@ priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_wi
         border: .Some(color(chrome_edge(pa))), border_w: 1.0, pad: ui.Insets.xy(10.0, 7.0), radius: 3.0, font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     let chip = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
         radius: 3.0 })
-    let active = v.style(ui.Style { color: .Some(color(pa.accent)), bg: .Some(color(pa.selected)),
+    let selected_text = selected_ink(pa)
+    let active = v.style(ui.Style { color: .Some(color(selected_text)), bg: .Some(color(pa.selected)),
         radius: 3.0 })
     let height = ui.Sizing.Fixed { pt: 34.0 }
     v.row("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -81,7 +82,7 @@ priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_wi
                 for page in ["General", "Text Editor", "Themes", "Keyboard"] {
                     let current = panel.page == page && panel.query.trim().is_empty()
                     chrome_action_button(mut v, page, page, .Fill, height, if current { active } else { chip },
-                        if current { pa.accent } else { pa.text }, 14.0, .Settings(.Page(page.clone())))
+                        if current { selected_text } else { pa.text }, 14.0, .Settings(.Page(page.clone())))
                     if current { v.describe(ui.SELECTED, "") }
                 }
                 v.spacer("space", .Fill, .Fill)
@@ -109,7 +110,7 @@ priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_wi
                             let name = pages[i]
                             let chosen = panel.page == name && panel.query.trim().is_empty()
                             chrome_action_button(mut v, name, name, .Fill, height, if chosen { active } else { chip },
-                                if chosen { pa.accent } else { pa.text }, 14.0, .Settings(.Page(name.clone())))
+                                if chosen { selected_text } else { pa.text }, 14.0, .Settings(.Page(name.clone())))
                             if chosen { v.describe(ui.SELECTED, "") }
                         }
                     }
@@ -140,7 +141,7 @@ priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_wi
                                 for key in 18..21 {
                                     let face = key.to_u8()
                                     chrome_action_button(mut v, "face-$key", settings_font(face), .Fill, height, if prefs.font == face { active } else { chip },
-                                        if prefs.font == face { pa.accent } else { pa.text }, 14.0, .Settings(.Font(face)))
+                                        if prefs.font == face { selected_text } else { pa.text }, 14.0, .Settings(.Font(face)))
                                     if prefs.font == face { v.describe(ui.SELECTED, "") }
                                 }
                             }
@@ -152,7 +153,7 @@ priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_wi
                                 v.row("gutter", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                                     v.text_box("name", "Line numbers", .Fill, .Hug, body)
                                     chrome_action_button(mut v, "numbers", if prefs.line_numbers { "On" } else { "Off" }, .Fixed { pt: 68.0 }, height,
-                                        if prefs.line_numbers { active } else { chip }, if prefs.line_numbers { pa.accent } else { pa.text }, 14.0, .Settings(.Numbers))
+                                        if prefs.line_numbers { active } else { chip }, if prefs.line_numbers { selected_text } else { pa.text }, 14.0, .Settings(.Numbers))
                                     v.describe_click_label("Show line numbers")
                                     if prefs.line_numbers { v.describe(ui.SELECTED, "") }
                                 }

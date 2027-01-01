@@ -19,6 +19,7 @@ priv struct CompilerDefinitionReply { id: u64, result: CompilerLocation }
 priv struct CompilerInsight {
     signature: str = ""
     location: Option<CompilerLocation> = .None
+    definitions: Map<u64, CompilerLocation> = Map.new<u64, CompilerLocation>()
 }
 
 priv const COMPILER_INPUT_LIMIT: u64 = 1048576
@@ -31,7 +32,7 @@ priv fn compiler_uri(path: str) -> str {
 
 priv fn compiler_frame(move json: str) -> str { "Content-Length: ${json.len()}\r\n\r\n$json" }
 
-priv fn compiler_messages(root: str, docs: [CompilerBuffer], hit: serum.LanguageHit) -> str {
+priv fn compiler_messages(root: str, docs: [CompilerBuffer], hit: serum.LanguageHit, candidates: [serum.LanguageHit] = []) -> str {
     let folder = std.json.encode(compiler_uri(root))
     let frames = compiler_frame("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"rootUri\":$folder,\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\"]}}}}")
     frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}"))
@@ -47,6 +48,14 @@ priv fn compiler_messages(root: str, docs: [CompilerBuffer], hit: serum.Language
     let params = "{\"textDocument\":{\"uri\":$uri},\"position\":$pos}"
     frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/hover\",\"params\":$params}"))
     frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/definition\",\"params\":$params}"))
+    for i in 0..candidates.len() {
+        let candidate = candidates[i]
+        let file = std.json.encode(compiler_uri(candidate.path))
+        let position = std.json.encode(CompilerPosition { line: candidate.line, character: candidate.column })
+        let id = i+10
+        frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":$file},\"position\":$position}}"))
+        if frames.len() > COMPILER_INPUT_LIMIT { return "" }
+    }
     frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"shutdown\",\"params\":null}"))
     frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"))
     frames
@@ -74,8 +83,9 @@ priv fn compiler_decode(output: str) -> CompilerInsight {
         if (try std.json.decode<CompilerHoverReply>(body)) is .Ok(hover) && hover.id == 2 {
             info.signature = compiler_signature(hover.result.contents.value)
         }
-        if (try std.json.decode<CompilerDefinitionReply>(body)) is .Ok(target) && target.id == 3 {
-            info.location = .Some(target.result.clone())
+        if (try std.json.decode<CompilerDefinitionReply>(body)) is .Ok(target) {
+            if target.id == 3 { info.location = .Some(target.result.clone()) }
+            if target.id >= 10 { let _ = info.definitions.insert(target.id-10, target.result.clone()) }
         }
     }
     info
@@ -89,7 +99,7 @@ priv fn compiler_environment(temp: str) -> Vec<str> needs { std.sys.Env } {
     env
 }
 
-priv fn compiler_lookup(root: str, docs: [CompilerBuffer], hit: serum.LanguageHit) -> CompilerInsight
+priv fn compiler_lookup(root: str, docs: [CompilerBuffer], hit: serum.LanguageHit, candidates: [serum.LanguageHit] = []) -> CompilerInsight
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     if !serum.project_allowed(root, root, true) || !run_manifest(root) { return CompilerInsight {} }
     let binary = run_compiler_path(root)
@@ -97,7 +107,7 @@ priv fn compiler_lookup(root: str, docs: [CompilerBuffer], hit: serum.LanguageHi
     for doc in docs {
         if !doc.path.ends_with(".blood") || !serum.project_allowed(root, doc.path, false) { return CompilerInsight {} }
     }
-    let frames = compiler_messages(root, docs, hit)
+    let frames = compiler_messages(root, docs, hit, candidates)
     if frames.is_empty() || frames.len() > COMPILER_INPUT_LIMIT { return CompilerInsight {} }
     let .Ok(temp) = try std.r#test.TempDir.with_prefix("serum-lsp") else { return CompilerInsight {} }
     defer std.r#test.TempDir.close_quiet(move temp)

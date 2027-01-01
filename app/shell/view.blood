@@ -29,8 +29,6 @@ priv fn draw(id: Window, s: Editor, mut v: ui.View<Action>) {
             chrome_toolbar(s, mut v)
             chrome_divider(pa, mut v, "toolbar-edge", false)
             if s.file.open { file_view(pa, s, mut v) }
-            if s.run.open { run_view(pa, s, mut v) }
-            if s.theme_open { theme_picker(pa, s, mut v) }
             v.row("panes", ui.Box { h: .Fill, w: .Fill }) { mut v =>
                 chrome_rail(s, mut v)
                 chrome_divider(pa, mut v, "rail-edge", true)
@@ -56,6 +54,10 @@ priv fn draw(id: Window, s: Editor, mut v: ui.View<Action>) {
             chrome_status(s, mut v)
         }
         menu_overlay(s, mut v)
+        if !s.confirm {
+            if s.theme_open { theme_picker(pa, s, mut v) }
+            if s.run.open { run_view(pa, s, mut v) }
+        }
         command_overlay(s, mut v)
         if s.confirm { confirm_close(pa, s, mut v) }
     }

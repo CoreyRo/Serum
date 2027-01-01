@@ -4,6 +4,7 @@ priv struct SerumMenu {
     top: str = ""
     preferences: bool = false
     selected: u64 = 0
+    reveal: bool = false
     clipboard: Option<MenuClipboard> = .None
 }
 
@@ -16,7 +17,7 @@ priv fn menu_rows(name: str) -> Vec<str> {
         "Menus" => menu_titles()
         "File" => ["New File", "New Window", "-", "Open File…", "Open Folder…", "Open Recent", "-", "Save", "Save As…", "Save All", "-", "Auto Save", "Preferences", "-", "Close Editor", "Close Window"]
         "Preferences" => ["Settings…", "Keyboard Shortcuts", "User Snippets…", "-", "Themes"]
-        "Edit" => ["Undo", "Redo", "-", "Cut", "Copy", "Paste", "-", "Duplicate Line"]
+        "Edit" => ["Undo", "Redo", "-", "Cut", "Copy", "Paste", "-", "Duplicate Line", "Rename Symbol"]
         "Selection" => ["Select Line", "Collapse Selection"]
         "View" => ["Command Palette…", "Explorer", "Terminal Panel", "-", "Themes", "Toggle Full Screen"]
         "Go" => ["Open File…", "-", "First Line", "Last Line", "-", "Go to Definition", "Find References", "Show Symbol Info", "Show Suggestions", "Show Diagnostics"]
@@ -40,7 +41,8 @@ priv fn menu_keycap(label: str) -> str {
 priv fn menu_available(s: Editor, label: str) -> bool {
     match label {
         "File" | "Edit" | "Selection" | "View" | "Go" | "Run" | "Terminal" | "Help" => true
-        "Go to Definition" | "Find References" | "Show Symbol Info" | "Show Suggestions" | "Show Diagnostics" => language_enabled(s)
+        "Rename Symbol" | "Go to Definition" | "Find References" | "Show Symbol Info" => language_enabled(s)
+        "Show Suggestions" | "Show Diagnostics" => language_enabled(s) && source_syntax(s.doc.path).blood
         "Save" => s.doc.dirty && !s.doc.path.is_empty()
         "New Terminal" => !s.terminal.active
         "Stop Terminal" | "Clear Terminal" => s.terminal.active
@@ -80,7 +82,7 @@ priv fn menu_update(mut s: Editor, move a: MenuAction, mut cmds: ui.Cmds<Action>
     match move a {
         .Open(title) => {
             if (title != "Menus" && !menu_titles().contains(title)) || s.menu.top == title { s.menu = SerumMenu {}; return }
-            s.menu = SerumMenu { top: move title }
+            s.menu = SerumMenu { reveal: true, top: move title }
             s.menu.selected = menu_first(s)
         }
         .Dismiss => s.menu = SerumMenu {}
@@ -88,22 +90,22 @@ priv fn menu_update(mut s: Editor, move a: MenuAction, mut cmds: ui.Cmds<Action>
             if s.menu.preferences {
                 s.menu.preferences = false
                 let rows = menu_rows("File")
-                for i in 0..rows.len() { if rows[i] == "Preferences" { s.menu.selected = i } }
+                for i in 0..rows.len() { if rows[i] == "Preferences" { s.menu.selected = i; s.menu.reveal = true } }
             } else { s.menu = SerumMenu {} }
         }
         .Select(i) => {
             let rows = menu_rows(menu_list(s))
-            if i < rows.len() && menu_available(s, rows[i]) { s.menu.selected = i }
+            if i < rows.len() && menu_available(s, rows[i]) { s.menu.selected = i; s.menu.reveal = true }
         }
         .Execute(label) => {
             if !menu_available(s, label) { return }
             if menu_titles().contains(label) {
-                s.menu = SerumMenu { top: label.clone() }
+                s.menu = SerumMenu { reveal: true, top: label.clone() }
                 s.menu.selected = menu_first(s)
                 return
             }
             if label == "Preferences" {
-                s.menu = SerumMenu { top: "File", preferences: true }
+                s.menu = SerumMenu { reveal: true, top: "File", preferences: true }
                 s.menu.selected = menu_first(s)
                 return
             }
@@ -112,7 +114,7 @@ priv fn menu_update(mut s: Editor, move a: MenuAction, mut cmds: ui.Cmds<Action>
             match label {
                 "New File" => cmds.send(.File(.New))
                 "Open Folder…" => cmds.send(.File(.Folder))
-                "Go to Definition" | "Find References" | "Show Symbol Info" | "Show Suggestions" | "Show Diagnostics" => cmds.send(.Language(.Request(label.clone())))
+                "Rename Symbol" | "Go to Definition" | "Find References" | "Show Symbol Info" | "Show Suggestions" | "Show Diagnostics" => cmds.send(.Language(.Request(label.clone())))
                 "Run Project" => cmds.send(.Run(.Review))
                 "Copy" | "Cut" | "Paste" => {
                     let f = s.fields[line]

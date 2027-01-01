@@ -21,10 +21,14 @@ test "Serum source view clips at the pane edge without shrinking individual code
     for width in [680.0f32, 1200.0] {
         let frame = ui.Scene.open<Action>(1024, width, 550.0)
         let _ = frame.step_with(s, mut window, ui.OutlineText {}, source_test_draw)
-        for i in 0..4 {
-            let .Some(rule) = frame.rect_of(page.child("row-$i").child("paint").child("gutter-rule")) else { assert false; return }
-            assert rule.w == 1.0 && rule.h == 24.0
-        }
+        let surface = ui.key("serum").child("desktop").child("panes").child("source").child(source_container(s)).child("document-surface")
+        let assert .Some(bounds) = frame.rect_of(surface)
+        let assert .Some(rule) = frame.rect_of(surface.child("gutter").child("rule"))
+        let assert .Some(last_row) = frame.rect_of(page.child("row-3"))
+        assert rule.w == 1.0 && rule.y == bounds.y && rule.h == bounds.h
+        assert rule.y + rule.h > last_row.y + last_row.h
+        let assert .Some(slot) = frame.slab.v.decl.find(surface)
+        assert frame.slab.v.decl.style_of(slot.to_u64()).bg == .Some(color(0x111113))
         if width > 1000.0 {
             let .Some(map_rule) = frame.rect_of(editor.child("minimap-rule")) else { assert false; return }
             let .Some(map) = frame.rect_of(editor.child("minimap")) else { assert false; return }

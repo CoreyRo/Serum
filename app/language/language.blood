@@ -1,12 +1,16 @@
 namespace serumapp
 
-priv enum LanguageAction { Request(str), Pick(u64, u64), Fix(u64, u64), Page(u64, bool), Dismiss }
+priv enum LanguageAction { Request(str), Pick(u64, u64), Fix(u64, u64), Page(u64, bool), RenameInput(u64, str), ApplyRename(u64), Dismiss }
 priv struct LanguageState {
     index: serum.WorkspaceIndex = serum.WorkspaceIndex {}
     ready: bool = false, root: str = "", epoch: u64 = 0, version: u64 = 0
     mode: str = "", rows: Vec<serum.LanguageHit> = [], issues: Vec<serum.BloodDiagnostic> = []
     generation: u64 = 0, page: u64 = 0, line: u64 = 0, caret: u64 = 0, prefix: str = ""
     hint: str = ""
+    rename: str = "", verified: bool = false, basis: Vec<CompilerBuffer> = []
+    workspace_basis: Vec<CompilerBuffer> = []
+    schema: SchemaIndex = SchemaIndex {}, schema_decl: Option<SchemaSymbol> = .None
+    proposal: Option<CompilerQuery> = .None
     compiler: bool = false
     ticket: u64 = 0
     pending: Option<CompilerFocus> = .None
@@ -14,10 +18,17 @@ priv struct LanguageState {
 }
 
 priv fn language_enabled(s: Editor) -> bool {
-    !s.merge.open && !s.confirm && !s.settings.open && s.active_line < s.fields.len() && source_syntax(s.doc.path).blood
+    !s.merge.open && !s.confirm && !s.settings.open && s.active_line < s.fields.len() && (source_syntax(s.doc.path).blood || s.doc.path.ends_with(".json"))
 }
 
 priv fn language_clear(mut lang: LanguageState) {
+    lang.schema = SchemaIndex {}
+    lang.schema_decl = .None
+    lang.proposal = .None
+    lang.rename = ""
+    lang.verified = false
+    lang.basis.clear()
+    lang.workspace_basis.clear()
     lang.mode = ""
     lang.rows.clear()
     lang.issues.clear()
@@ -30,6 +41,17 @@ priv fn language_clear(mut lang: LanguageState) {
 
 priv fn language_refresh(mut s: Editor, force: bool) needs { std.sys.Fs } {
     if !language_enabled(s) { return }
+    if s.doc.path.ends_with(".json") {
+        if s.language.root != s.root || s.language.epoch != s.source_epoch || s.language.version != s.merge.generation {
+            language_clear(mut s.language)
+            s.language.index = serum.WorkspaceIndex {}
+            s.language.ready = false
+            s.language.root = s.root.clone()
+            s.language.epoch = s.source_epoch
+            s.language.version = s.merge.generation
+        }
+        return
+    }
     let diagnostics = !force && s.language.mode == "Diagnostics" && s.language.epoch == s.source_epoch && s.language.root == s.root
     if force || !s.language.ready || s.language.root != s.root || s.language.epoch != s.source_epoch {
         s.language.index = serum.language_index(s.root, [])
@@ -79,6 +101,7 @@ priv fn language_suggest(mut s: Editor, explicit: bool) {
 
 priv fn language_request(mut s: Editor, name: str) needs { std.sys.Fs } {
     if !language_enabled(s) { return }
+    if s.doc.path.ends_with(".json") { schema_request(mut s,name); return }
     language_refresh(mut s, true)
     if name == "Show Suggestions" { language_suggest(mut s, true); return }
     if name == "Show Diagnostics" {
@@ -92,9 +115,17 @@ priv fn language_request(mut s: Editor, name: str) needs { std.sys.Fs } {
         return
     }
     let word = hit.name
-    if name == "Find References" {
-        s.language.mode = "References"
+    if name == "Find References" || name == "Rename Symbol" {
+        s.language.mode = if name == "Rename Symbol" { "Rename Symbol" } else { "References" }
         s.language.rows = serum.language_references(s.language.index, word)
+        s.language.prefix = word.clone()
+        if s.language.compiler && !s.language.index.truncated && s.language.rows.len() <= 256 {
+            s.language.ticket += 1
+            s.language.caret = field.selection.caret
+            s.language.pending = .Some(CompilerFocus { hit: hit.clone(), hover: false })
+        } else {
+            reference_fallback(mut s)
+        }
     } else {
         s.language.mode = if name == "Show Symbol Info" { "Symbol info" } else { "Definitions" }
         s.language.rows = serum.language_definitions(s.language.index, word)
@@ -137,10 +168,18 @@ priv fn language_replace(mut s: Editor, line: u64, start: u64, end: u64, value: 
 }
 
 priv fn language_open_hit(mut s: Editor, hit: serum.LanguageHit, mut cmds: ui.Cmds<Action>) needs { std.sys.Fs } {
+    if s.language.schema_decl.is_some() {
+        let fresh = schema_workspace(s)
+        if !fresh.issue.is_empty() || !reference_unchanged(s.language.schema.sources,fresh.sources) {
+            s.status = "The schema location changed. Run the search again."
+            language_clear(mut s.language)
+            return
+        }
+    }
     if hit.path != s.doc.path { open_editor_path(mut s, hit.path) }
     if s.doc.path != hit.path { return }
     if hit.line >= s.doc.lines.len() || !source_at(s.doc.lines[hit.line], hit.column, hit.name) ||
-        serum.language_word(s.doc.lines[hit.line], hit.column) != hit.name {
+        !hit.path.ends_with(".json") && serum.language_word(s.doc.lines[hit.line], hit.column) != hit.name {
         s.status = "This location changed. Run the search again."
         language_clear(mut s.language)
         return
@@ -160,6 +199,10 @@ priv fn language_update(mut s: Editor, move action: LanguageAction, mut cmds: ui
     }
     if s.language.epoch != s.source_epoch || s.language.version != s.merge.generation { return }
     match move action {
+        .RenameInput(g, value) => if g == s.language.generation && s.language.pending.is_none() && s.language.mode == "Rename Symbol" { s.language.rename = move value }
+        .ApplyRename(g) => if g == s.language.generation && s.language.pending.is_none() && s.language.mode == "Rename Symbol" {
+            if s.language.schema_decl.is_some() { schema_apply(mut s) } else { reference_apply(mut s) }
+        }
         .Dismiss => language_clear(mut s.language)
         .Page(g, next) => if g == s.language.generation {
             if next { s.language.page += 1 } else { s.language.page -= std.num.min(s.language.page, 1) }

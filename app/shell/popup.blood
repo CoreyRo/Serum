@@ -1,0 +1,78 @@
+namespace serumapp
+
+// Read the committed trigger bounds, including the scrolled Settings palette.
+// The first headless frame can open a popup before a toolbar has been measured.
+priv fn popup_sync(mut s: Editor, scene: ui.Scene<Action>) -> bool {
+    let desktop = ui.key("serum").child("desktop")
+    let toolbar = desktop.child("toolbar")
+    let trigger = if s.commands.open { toolbar.child("commands") }
+        else if s.run.open { toolbar.child("run") }
+        else if s.theme_open && s.settings.open && settings_theme_match(s.settings, s.themes.active) {
+            let p = s.settings
+            desktop.child("panes").child("source").child("settings").child("content")
+                .child("options-${p.page}-${p.query}").child("palette").child("theme-button")
+        } else if s.theme_open { toolbar.child("theme-button") }
+        else { s.popup_anchor = .None; return false }
+    let anchor = scene.rect_of(trigger)
+    if anchor == s.popup_anchor { return false }
+    s.popup_anchor = anchor
+    true
+}
+
+priv fn popup_panel(pa: SerumTheme, mut v: ui.View<Action>) -> ui.StyleId {
+    v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(pa.surface)),
+        border: .Some(color(chrome_edge(pa))), border_w: 1.0, radius: 8.0,
+        shadow_alpha: 0.20, shadow_dy: 2.0, shadow_blur: 6.0 })
+}
+
+priv fn popup_shield(mut v: ui.View<Action>) -> ui.StyleId {
+    v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+}
+
+priv fn popup_dismiss(mut v: ui.View<Action>, move action: Action) {
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+    v.rect("dismiss", ui.Box { w: .Fill, h: .Fill, style: clear })
+    v.on_click(move action)
+    v.decorative()
+}
+
+priv fn popup_placement(s: Editor, ideal: f32, rows: f32, mut v: ui.View<Action>) -> ui.Rect {
+    let width = v.width()
+    let height = v.height()
+    let inset: f32 = 6.0
+    let w = std.num.min(ideal, std.num.max(1.0, width-2.0*inset))
+    let toolbar_right = width - if width < 620.0 { 6.0 } else { 14.0 }
+    let right = if s.theme_open { toolbar_right - 72.0 - if width < 620.0 { 5.0 } else { 10.0 } } else { toolbar_right }
+    let fallback = if s.commands.open { ui.Rect.new(width*0.5, 44.0, 0.0, 32.0) } else { ui.Rect.new(right, 44.0, 0.0, 32.0) }
+    let anchor = s.popup_anchor ?? fallback
+    let x = if s.commands.open { anchor.x + (anchor.w-w)*0.5 } else { anchor.x + anchor.w-w }
+    let left = std.num.clamp(x, inset, std.num.max(inset, width-w-inset))
+    let below = anchor.y + anchor.h + 4.0
+    let above = anchor.y - 4.0 - rows
+    let top = if below + rows + inset > height && above >= inset { above }
+        else { std.num.clamp(below, inset, std.num.max(inset, height - std.num.min(rows, 144.0) - inset)) }
+    ui.Rect.new(left, top, w, std.num.max(1.0, height-top-inset))
+}
+
+// Reveal the active keyboard row once. Wheel scrolling stays independent of selection.
+priv fn popup_reveal(mut s: Editor, mut scene: ui.Scene<Action>) -> bool {
+    if s.theme_open && s.theme_reveal {
+        let key = theme_list_key()
+        s.theme_reveal = false
+        return popup_reveal_row(mut scene, key, key.child("choice-${s.theme_cursor}"))
+    }
+    if !s.menu.reveal || s.menu.top.is_empty() { return false }
+    let name = menu_list(s)
+    let key = ui.key("serum").child("serum-menu-overlay").child("pos-$name").child(name)
+    s.menu.reveal = false
+    popup_reveal_row(mut scene, key, key.child("row-${s.menu.selected}"))
+}
+
+priv fn popup_reveal_row(mut scene: ui.Scene<Action>, panel: ui.Id, row: ui.Id) -> bool {
+    let .Some(box) = scene.rect_of(panel) else { return false }
+    let .Some(item) = scene.rect_of(row) else { return false }
+    let delta = if item.y < box.y { item.y-box.y-6.0 }
+        else if item.y+item.h > box.y+box.h { item.y+item.h-box.y-box.h+6.0 }
+        else { return false }
+    scene.set_host_scroll(panel, std.num.max(0.0, scene.scroll_of(panel)+delta), .Settled, 0)
+}
