@@ -76,6 +76,26 @@ priv fn chrome_menu(s: Editor, mut v: ui.View<Action>) {
     }
 }
 
+priv fn toolbar_action_style(pa: SerumTheme, mut v: ui.View<Action>) -> ui.StyleId {
+    let surface = chrome_surface(pa)
+    v.style(ui.Style { bg: .Some(color(serum_mix(surface, pa.title, 0.065))),
+        hover_bg: .Some(color(serum_mix(surface, pa.title, 0.12))),
+        pressed_bg: .Some(color(serum_mix(surface, pa.title, 0.16))), radius: 6.0 })
+}
+
+priv fn toolbar_action(mut v: ui.View<Action>, key: str, label: str, icon: str, pa: SerumTheme, move action: Action) {
+    let fill = toolbar_action_style(pa, mut v)
+    let ink = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, style: fill, align: .Center, justify: .Center,
+        gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        v.on_click(move action)
+        v.describe_label(label)
+        v.describe_click_label(label)
+        serum_icon(mut v, "icon", icon, 17.0, pa.title)
+        v.text_box("label", label, .Hug, .Hug, ink)
+    }
+}
+
 priv fn chrome_toolbar(s: Editor, mut v: ui.View<Action>) {
     let pa = s.themes.active
     let viewport = v.width()
@@ -86,8 +106,6 @@ priv fn chrome_toolbar(s: Editor, mut v: ui.View<Action>) {
     let text = chrome_type(mut v, pa.muted, 13.0)
     let control = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
         font: ui.Font.sized(13.0, 0), text_align: .Some(.Center), pad: ui.Insets.xy(12.0, 0.0), radius: 3.0 })
-    let primary = v.style(ui.Style { hover_bg: .Some(color(serum_mix(pa.accent, pa.on_accent, 0.12))), color: .Some(color(pa.on_accent)), bg: .Some(color(pa.accent)),
-        font: ui.Font.sized(14.0, 0), text_align: .Some(.Center), radius: 3.0 })
     let height = ui.Sizing.Fixed { pt: 32.0 }
     v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, style: surface,
         align: .Center, gap: if compact { 5.0 } else { 10.0 }, pad: ui.Insets.xy(if compact { 6.0 } else { 14.0 }, 0.0) }) { mut v =>
@@ -104,22 +122,18 @@ priv fn chrome_toolbar(s: Editor, mut v: ui.View<Action>) {
             if !compact { v.text_box("prompt", if wide { "Find a command" } else { "Commands" }, .Hug, .Hug, text) }
         }
         v.spacer("right", .Fill, .Hug)
-        if s.doc.dirty && !s.merge.open { chrome_action_button(mut v, "save", "Save", .Hug, height, control, pa.text, 13.0, .Save, "save") }
+        if s.doc.dirty && !s.merge.open { toolbar_action(mut v, "save", "Save", "save", pa, .Save) }
         let theme_in_settings = s.settings.open && settings_theme_match(s.settings, pa)
         if !theme_in_settings && compact {
-            v.row("theme-button", ui.Box { w: .Fixed { pt: 36.0 }, h: height, style: control, align: .Center, justify: .Center }) { mut v =>
+            let neutral = toolbar_action_style(pa, mut v)
+            v.row("theme-button", ui.Box { w: .Fixed { pt: 36.0 }, h: height, style: neutral, align: .Center, justify: .Center }) { mut v =>
                 v.on_click(.Theme(.Toggle))
                 v.describe_click_label("Color theme: ${pa.name} by ${pa.author}")
-                serum_icon(mut v, "theme", "contrast", 16.0, pa.text)
+                serum_icon(mut v, "theme", "contrast", 17.0, pa.title)
             }
         } else if !theme_in_settings { theme_button(pa, s, mut v) }
-        v.row("run", ui.Box { w: .Fixed { pt: 68.0 }, h: height, style: primary, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
-            v.on_click(.Run(.Review))
-            v.describe_click_label("Review workspace run")
-            serum_icon(mut v, "play", "run", 14.0, pa.on_accent)
-            let ink = chrome_type(mut v, pa.on_accent, 14.0)
-            v.text_box("label", "Run", .Hug, .Hug, ink)
-        }
+        toolbar_action(mut v, "run", "Run", "run", pa, .Run(.Review))
+        v.describe_click_label("Review workspace run")
     }
 }
 

@@ -25,8 +25,9 @@ test "Serum chrome reads a local checkout branch and leaves detached or external
 test "Serum chrome has visible hairlines on light and dark themes" {
     let light = SerumTheme { bg: 0xffffff, rail: 0xfbfbfb, surface: 0xececec,
         line: 0xf9f9f9, text: 0x191919 }
-    assert chrome_edge(SerumTheme {}) != SerumTheme {}.line
-    let themes: [SerumTheme; 2] = [SerumTheme {}, light]
+    let faint = SerumTheme { line: 0x333333 }
+    assert chrome_edge(faint) != faint.line
+    let themes: [SerumTheme; 3] = [SerumTheme {}, blood_theme(), light]
     for pa in themes {
         let edge = chrome_edge(pa)
         assert chrome_contrast(edge, pa.bg) >= 1.75 && chrome_contrast(edge, pa.bg) <= 3.8
@@ -43,7 +44,7 @@ test "Serum toolbar centers each icon and label together inside the control" {
     let window = ui.Window.headless(.Dark)
     let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => chrome_toolbar(s, mut v) })
     let toolbar = ui.key("toolbar")
-    let groups: [(str, str, str); 3] = [("commands", "search", "prompt"), ("run", "play", "label"), ("save", "icon", "label")]
+    let groups: [(str, str, str); 3] = [("commands", "search", "prompt"), ("run", "icon", "label"), ("save", "icon", "label")]
     for group in groups {
         let (key, mark, caption) = group
         let parent = toolbar.child(key)
@@ -112,7 +113,7 @@ test "Serum chrome uses tonal buttons while keeping the command input and panel 
             v.row("body", ui.Box.fill()) { mut v =>
                 chrome_rail(s, mut v)
                 explorer_view(s.themes.active, s, mut v)
-                command_box(s, 500.0, mut v)
+                command_box(s, 500.0, 620.0, 7, mut v)
             }
         }
     })
@@ -126,7 +127,7 @@ test "Serum chrome uses tonal buttons while keeping the command input and panel 
         let assert .Some(i) = scene.slab.v.decl.find(key)
         let style = scene.slab.v.decl.style_of(i.to_u64())
         assert style.border_w == 0.0 && style.bg.is_some() && style.hover_bg.is_some()
-        assert style.radius > 0.0 && style.radius <= 3.0
+        assert style.radius > 0.0 && style.radius <= 7.0
         assert scene.control(key).is_some()
     }
     for key in [input, input.child("query")] {

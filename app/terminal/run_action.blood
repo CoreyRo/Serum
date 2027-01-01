@@ -42,6 +42,8 @@ priv fn run_compiler_path(folder: str) -> str needs { std.sys.Fs, std.sys.Env } 
 }
 
 priv fn run_review(mut s: Editor) needs { std.sys.Fs, std.sys.Env } {
+    s.theme_open = false
+    s.popup_anchor = .None
     let compiler = run_compiler_path(s.root)
     s.run = RunState { open: true, generation: s.run.generation + 1, folder: s.root.clone(), compiler }
     if !run_manifest(s.root) { s.run.notice = "Open a folder containing package.blood or workspace.blood." }
@@ -78,29 +80,41 @@ priv fn run_update(mut s: Editor, move change: RunAction, requests: std.sync.Cha
 
 priv fn run_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
     if !s.run.open { return }
-    let style = v.style(ui.Style { bg: .Some(color(pa.surface)), radius: 0.0 })
+    let style = popup_panel(pa, mut v)
     let title = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(16.0, 16) })
     let text = v.style(ui.Style { color: .Some(color(pa.text)), font: ui.Font.sized(13.0, 18) })
-    let btn = v.style(ui.Style { bg: .Some(color(pa.control)), color: .Some(color(pa.text)), radius: 3.0, pad: ui.Insets.xy(8.0, 5.0) })
-    let selected = v.style(ui.Style { bg: .Some(color(pa.selected)), color: .Some(color(pa.accent)), radius: 3.0, pad: ui.Insets.xy(8.0, 5.0) })
-    v.col("run-review", ui.Box { style, w: .Fill, gap: 5.0, pad: ui.Insets.all(9.0) }) { mut v =>
-        v.text_box("title", "Review Blood command", .Fill, .Hug, title)
-        v.text_box("folder", "Working folder · ${s.run.folder}", .Fill, .Hug, text)
-        v.row("commands", ui.Box { gap: 4.0 }) { mut v =>
-            for verb in ["run", "check", "build", "test"] {
-                v.button_box(verb, verb, .Hug, .Hug, if s.run.verb == verb { selected } else { btn }, .Run(.Pick(verb.clone())))
-                v.describe_radio(s.run.verb == verb)
+    let btn = v.style(ui.Style { bg: .Some(color(pa.control)), color: .Some(color(pa.text)), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let selected = v.style(ui.Style { bg: .Some(color(pa.selected)), color: .Some(color(selected_ink(pa))), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let shield = popup_shield(mut v)
+    let message = "Working folder · ${s.run.folder}"
+    let invocation = "\"${s.run.compiler}\" ${s.run.verb}"
+    let font = ui.Font.sized(13.0, 18)
+    let desired = std.num.max(v.measure_text(message, font), v.measure_text(invocation, font)) + 28.0
+    let rect = popup_placement(s, std.num.clamp(desired, 286.0, 420.0), 216.0, mut v)
+    v.stack("run-overlay", ui.Box { w: .Fill, h: .Fill, style: shield }) { mut v =>
+        popup_dismiss(mut v, .Run(.Cancel))
+        v.key(.Escape, ui.Mods {}, .Run(.Cancel))
+        v.col("position", ui.Box { pad: ui.Insets { left: rect.x, top: rect.y } }) { mut v =>
+            v.scroll("run-review", ui.Box { style, w: .Fixed { pt: rect.w }, h: .Hug, max_h: rect.h, gap: 5.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                v.text_box("title", "Review Blood command", .Fill, .Hug, title)
+                v.text_box("folder", message, .Fill, .Hug, text)
+                v.row("commands", ui.Box { gap: 4.0 }) { mut v =>
+                    for verb in ["run", "check", "build", "test"] {
+                        v.button_box(verb, verb, .Hug, .Hug, if s.run.verb == verb { selected } else { btn }, .Run(.Pick(verb.clone())))
+                        v.describe_radio(s.run.verb == verb)
+                    }
+                }
+                v.text_box("command", invocation, .Fill, .Hug, text)
+                if s.run.verb == "run" || s.run.verb == "test" { v.text_box("executes", "This command executes project code.", .Fill, .Hug, text) }
+                if s.terminal.active { v.text_box("busy", "Stop the current terminal session before running this command.", .Fill, .Hug, text) }
+                if !s.run.notice.is_empty() { v.text_box("notice", s.run.notice, .Fill, .Hug, text) }
+                v.row("actions", ui.Box { gap: 5.0 }) { mut v =>
+                    let ready = s.run.available && s.run.folder == s.root && !s.terminal.active
+                    v.button_box("confirm", "Run in terminal", .Hug, .Hug, if ready { selected } else { btn }, .Run(.Execute(s.run.generation, s.run.verb.clone())))
+                    if !ready { v.describe(ui.DISABLED, "") }
+                    v.button_box("cancel", "Cancel", .Hug, .Hug, btn, .Run(.Cancel))
+                }
             }
-        }
-        v.text_box("command", "\"${s.run.compiler}\" ${s.run.verb}", .Fill, .Hug, text)
-        if s.run.verb == "run" || s.run.verb == "test" { v.text_box("executes", "This command executes project code.", .Fill, .Hug, text) }
-        if s.terminal.active { v.text_box("busy", "Stop the current terminal session before running this command.", .Fill, .Hug, text) }
-        if !s.run.notice.is_empty() { v.text_box("notice", s.run.notice, .Fill, .Hug, text) }
-        v.row("actions", ui.Box { gap: 5.0 }) { mut v =>
-            let ready = s.run.available && s.run.folder == s.root && !s.terminal.active
-            v.button_box("confirm", "Run in terminal", .Hug, .Hug, if ready { selected } else { btn }, .Run(.Execute(s.run.generation, s.run.verb.clone())))
-            if !ready { v.describe(ui.DISABLED, "") }
-            v.button_box("cancel", "Cancel", .Hug, .Hug, btn, .Run(.Cancel))
         }
     }
 }
