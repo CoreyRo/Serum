@@ -146,9 +146,9 @@ You can use Serum alongside any tool that edits local files. [Sinus](https://git
 
 ## Build from source
 
-GitHub Actions builds and tests Serum on GitHub-hosted [Windows](.github/workflows/build.yml) and [Ubuntu](.github/workflows/linux.yml) runners for pushes to `main` and pull requests targeting `main`. The [Blood scan workflow](https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml) runs Blood Scanner 0.17.0 on pushes to `main` and all pull requests. The live badge shows the latest result on `main`. See the [local report](docs/blood-scan.md) for reproduction steps.
+GitHub Actions builds and tests Serum on GitHub-hosted [Windows](.github/workflows/build.yml) and [Ubuntu](.github/workflows/linux.yml) runners for pushes to `main` and pull requests targeting `main`. The [Blood scan workflow](https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml) runs Blood Scanner 0.19.0 on pushes to `main` and all pull requests. The live badge shows the latest result on `main`. See the [local report](docs/blood-scan.md) for reproduction steps.
 
-Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and add its compiler directory to `PATH`. The [editor core](core/) handles documents and project file access. The [desktop app](app/) supplies the native window and controls. Start with [the application entry point](app/shell/main.blood) or open a feature folder such as [the terminal](app/terminal/) or [document editing](core/document/). Each folder keeps its tests beside the implementation and shares the parent package manifest.
+Install [Blood 0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29) and add its compiler directory to `PATH`. The [editor core](core/) handles documents and project file access. The [desktop app](app/) supplies the native window and controls. Start with [the application entry point](app/shell/main.blood) or open a feature folder such as [the terminal](app/terminal/) or [document editing](core/document/). Each folder keeps its tests beside the implementation and shares the parent package manifest.
 
 Clone the public repository with Git.
 
@@ -157,7 +157,7 @@ git clone https://github.com/CoreyRo/Serum.git
 cd Serum
 ~~~
 
-If you work on Serum with a coding agent, start with [AGENTS.md](AGENTS.md) and the [Aorta skill](.agents/skills/aorta/SKILL.md). On Windows, follow the [local setup](.agents/skills/aorta/SKILL.md#set-up-the-tools) to install Aorta 0.3.0 and verify Blood. After the doctor step sets `$H`, run these local checks at the workspace root.
+If you work on Serum with a coding agent, start with [AGENTS.md](AGENTS.md) and the [Aorta skill](.agents/skills/aorta/SKILL.md). On Windows, follow the [local setup](.agents/skills/aorta/SKILL.md#set-up-the-tools) to install Aorta 0.3.1 and verify Blood. After the doctor step sets `$H`, run these local checks at the workspace root.
 
 ~~~powershell
 & $H context serum.save_document
@@ -167,7 +167,7 @@ If you work on Serum with a coding agent, start with [AGENTS.md](AGENTS.md) and 
 
 ### Windows source build
 
-Use PowerShell 7 in an x64 Visual Studio developer shell with C++ build tools, the Windows SDK, LLVM, the [Visual C++ runtime](https://aka.ms/vc14/vc_redist.x64.exe) and Aorta 0.3.0. Run these commands from the repository root.
+Use PowerShell 7 in an x64 Visual Studio developer shell with C++ build tools, the Windows SDK, LLVM, the [Visual C++ runtime](https://aka.ms/vc14/vc_redist.x64.exe) and Aorta 0.3.1. Run these commands from the repository root.
 
 ~~~powershell
 blood pkg fetch

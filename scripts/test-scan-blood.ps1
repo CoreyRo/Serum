@@ -13,7 +13,7 @@ $fixtures = [IO.Directory]::CreateTempSubdirectory('serum-native-scanner-fixture
 function Assert-Scan([string] $Label, [int] $Expected, [string] $Directory, [string] $StatusText = '') {
     $output = @(& $pwsh -NoProfile -NonInteractive -File $gate -Project $Directory 2>&1)
     if ($LASTEXITCODE -ne $Expected -or $output.Count -ne 1 -or
-        [string]$output[0] -notlike 'Blood Scanner 0.16.1:*' -or
+        [string]$output[0] -notlike 'Blood Scanner 0.19.0:*' -or
         !([string]$output[0]).Contains($StatusText) -or
         ([string]$output[0]).Contains($fixtures) -or ([string]$output[0]).Contains('private-fixture-marker')) {
         throw "Unexpected status or unredacted output for $Label (expected $Expected, got $LASTEXITCODE)."
@@ -21,12 +21,20 @@ function Assert-Scan([string] $Label, [int] $Expected, [string] $Directory, [str
     Write-Output "PASS $Label (exit $Expected)"
 }
 
+function Add-FixtureMetadata([string] $Directory) {
+    [IO.File]::WriteAllText((Join-Path $Directory '.gitignore'), '.blood/')
+    [IO.File]::WriteAllText((Join-Path $Directory 'README.md'), 'Temporary scanner gate fixture.')
+    [IO.File]::WriteAllText((Join-Path $Directory 'SECURITY.md'), 'Report scanner test failures to the project maintainers.')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../LICENSE') -Destination $Directory
+}
+
 try {
     $good = [IO.Directory]::CreateDirectory((Join-Path $fixtures 'valid project')).FullName
     $empty = [IO.Directory]::CreateDirectory((Join-Path $fixtures 'empty')).FullName
     $source = Join-Path $good 'main.blood'
-    [IO.File]::WriteAllText((Join-Path $good 'package.blood'), 'Package { name: "fixture", version: "1.0.0", entry: "fixture.main" }')
+    [IO.File]::WriteAllText((Join-Path $good 'package.blood'), 'Package { name: "fixture", version: "1.0.0", toolchain: "0.0.29", entry: "fixture.main" }')
     [IO.File]::WriteAllText($source, "namespace fixture`npub fn main() -> u8 { 0 }")
+    Add-FixtureMetadata $good
     Assert-Scan 'complete project' 0 $good
 
     $flows = [IO.Directory]::CreateDirectory((Join-Path $good '.github/workflows')).FullName
@@ -41,12 +49,13 @@ try {
 
     # A complete host must not mask a required coverage gap in the library.
     $workspace = [IO.Directory]::CreateDirectory((Join-Path $fixtures 'two members')).FullName
-    [IO.File]::WriteAllText((Join-Path $workspace 'workspace.blood'), 'Workspace { members: ["app", "core"] }')
+    [IO.File]::WriteAllText((Join-Path $workspace 'workspace.blood'), 'Workspace { toolchain: "0.0.29", members: ["app", "core"] }')
     foreach ($member in @('app', 'core')) {
         $folder = [IO.Directory]::CreateDirectory((Join-Path $workspace $member)).FullName
         [IO.File]::WriteAllText((Join-Path $folder 'package.blood'), "Package { name: `"$member`", version: `"1.0.0`" }")
         [IO.File]::WriteAllText((Join-Path $folder 'main.blood'), "namespace $member`npub fn main() -> u8 { 0 }")
     }
+    Add-FixtureMetadata $workspace
     Assert-Scan 'complete workspace' 0 $workspace
     [IO.File]::WriteAllBytes((Join-Path $workspace 'core/main.blood'), [byte[]]@(255, 0))
     Assert-Scan 'required library source unavailable' 3 $workspace
