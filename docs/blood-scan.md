@@ -1,16 +1,16 @@
 # Serum source scan
 
-[Blood Scanner 0.20.2](https://github.com/hashgraph-online/blood-scanner/releases/tag/v0.20.2) gave [Serum commit bbd5697d](https://github.com/CoreyRo/Serum/commit/bbd5697d96933404845e5de22a31ae126a2fa1a1) **91/100 (A)** with a **clear** gate and high confidence. The README grade records this local scan. The adjacent [GitHub Actions badge](https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml) tracks the scan on `main`.
+[Blood Scanner 0.20.2](https://github.com/hashgraph-online/blood-scanner/releases/tag/v0.20.2) gave [Serum commit 1a864706](https://github.com/CoreyRo/Serum/commit/1a8647066031d3b9c132832e7be0019e72dd2129) **91/100 (A)** with a **clear** gate and high confidence. The README grade records this local scan. The adjacent [GitHub Actions badge](https://github.com/CoreyRo/Serum/actions/workflows/blood-scan.yml) tracks the scan on `main`.
 
-The offline Linux x86-64 release completed all required checks using the default profile and ruleset 2.9.0. It inspected 118 of 121 files and skipped the application icon and two screenshots. The source tree digest was `sha256:c2c228f0acf6a8193079a8f820b0b3a5854e24f9cc4ea878b307422b0a7e17f5`.
+The offline Linux x86-64 release completed all required checks using the default profile and ruleset 2.9.0. It inspected 121 of 124 files and skipped the application icon and two screenshots. The source tree digest was `sha256:a1c771ea062eb799a984014b5d1bcc4f6630822334ac32ed3942cddafd58cbc6`.
 
 | Severity | Findings | What the scanner flagged |
 | --- | ---: | --- |
 | Critical or high | 0 | None |
-| Medium | 5 | Native permissions for the UI and terminal, native symbols in the PTY package and the Git process used to find merge conflicts |
+| Medium | 6 | Native permissions for the UI and terminal, native symbols in the PTY package, Git conflict detection and the local Blood language server |
 | Low | 62 | 37 native-library calls outside Blood’s service interface, 23 shell wrappers and two process launches |
 
-The native terminal can run commands with your account’s permissions. Review the [terminal worker](../app/terminal/terminal_worker.blood), [native PTY package](../vendor/pty/README.md) and [Git command](../app/source-control/scm.blood) before working with untrusted projects.
+The [symbol lookup worker](../app/language/compiler_protocol.blood) sends unsaved Blood text to the local compiler through a pipe. The native terminal can run commands with your account’s permissions. Review the [terminal worker](../app/terminal/terminal_worker.blood), [native PTY package](../vendor/pty/README.md) and [Git command](../app/source-control/scm.blood) before working with untrusted projects.
 
 ## Repeat the scan
 
@@ -21,6 +21,6 @@ set -euo pipefail
 scanner=/path/to/blood-scanner-linux-x86_64
 printf '%s  %s\n' 4ed9dc6b03c88496964c24e12078ae9400be73bc483f4da3c7c0b6dd24a9aa89 "$scanner" | sha256sum --check
 source_dir=$(mktemp -d)
-git archive bbd5697d96933404845e5de22a31ae126a2fa1a1 | tar -x -C "$source_dir"
+git archive 1a8647066031d3b9c132832e7be0019e72dd2129 | tar -x -C "$source_dir"
 "$scanner" scan "$source_dir" --profile default --min-score 90 --fail-on-severity high --format json
 ~~~
