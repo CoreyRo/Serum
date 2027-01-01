@@ -1,0 +1,157 @@
+namespace serumapp
+
+priv fn schema_source(mut idx: SchemaIndex, s: Editor, path: str, mut bytes: u64) needs { std.sys.Fs } {
+    let .Ok(stat) = try std.sys.Fs.lstat(path) else { idx.issue = "Cannot verify a JSON workspace file."; return }
+    if stat.nlink > 1 { idx.issue = "A JSON file has multiple filesystem links."; return }
+    if existing_file_tab(s,path) is .Some(i) && s.tabs.order[i] != path { idx.issue = "A file has an ambiguous workspace path."; return }
+    let .Some(disk) = serum.project_read(s.root,path) else { idx.issue = "Cannot read a JSON workspace file."; return }
+    let body = if path == s.doc.path { serum.document_text(s.doc) }
+        else if s.tabs.parked.get_view(path) is .Some(tab) { serum.document_text(tab.doc) } else { disk.clone() }
+    bytes += disk.len()+body.len()
+    if bytes > 4194304 { idx.issue = "Schema workspace exceeds the preview budget."; return }
+    idx.sources.push(CompilerBuffer { path: path.clone(), text: disk.clone() })
+    if body != disk { idx.sources.push(CompilerBuffer { path: path.clone(), text: body.clone() }) }
+    if (try schema_parse(mut idx,path,body)).is_err() { idx.issue = "The workspace contains invalid JSON." }
+}
+
+priv fn schema_workspace(s: Editor) -> SchemaIndex needs { std.sys.Fs } {
+    let idx = SchemaIndex {}
+    let folders: Vec<str> = [s.root.clone()]
+    let pos: u64 = 0
+    let entries: u64 = 0
+    let bytes: u64 = 0
+    let files: Vec<str> = []
+    while pos < folders.len() {
+        let folder = folders[pos].clone()
+        pos += 1
+        if !serum.project_allowed(s.root,folder,true) { idx.issue = "Cannot verify the schema workspace folder."; return idx }
+        let .Ok(children) = try std.sys.Fs.list(folder) else { idx.issue = "Cannot list a schema workspace folder."; return idx }
+        for child in children {
+            entries += 1
+            if entries > 8192 { idx.issue = "Schema workspace entry limit reached."; return idx }
+            if !serum.project_component(child.name,std.path.host_flavor() is .Windows) { continue }
+            let path = serum.project_path(std.path.join(folder,child.name))
+            if child.kind == .Dir {
+                if child.name.starts_with(".") || child.name == "node_modules" || child.name == "target" ||
+                    serum.resource_staging_name(child.name) { continue }
+                if folders.len() >= 256 { idx.issue = "Schema workspace folder limit reached."; return idx }
+                folders.push(move path)
+            } else if std.text.ascii_lower_str(child.name).ends_with(".json") {
+                if child.kind != .File || files.len() >= 256 { idx.issue = "Cannot verify all JSON files in the workspace."; return idx }
+                files.push(move path)
+            }
+        }
+    }
+    files.sort_by(std.text.cmp)
+    for path in files {
+        schema_source(mut idx,s,path,mut bytes)
+        if !idx.issue.is_empty() { break }
+    }
+    if idx.issue.is_empty() {
+        for symbol in idx.symbols {
+            if !symbol.definition && !idx.resources.contains(symbol.target) {
+                idx.issue = "A referenced resource is outside the locally identified schema set."
+                break
+            }
+        }
+    }
+    idx
+}
+
+priv fn schema_target(idx: SchemaIndex, symbol: SchemaSymbol) -> Option<SchemaSymbol> {
+    for candidate in idx.symbols {
+        if candidate.definition && candidate.target == symbol.target && candidate.pointer == symbol.pointer { return .Some(candidate.clone()) }
+    }
+    .None
+}
+
+priv fn schema_bound(symbol: SchemaSymbol, decl: SchemaSymbol) -> bool {
+    symbol.target == decl.target && (symbol.pointer == decl.pointer ||
+        !symbol.definition && symbol.pointer.starts_with("${decl.pointer}/"))
+}
+
+priv fn schema_request(mut s: Editor, command: str) needs { std.sys.Fs } {
+    language_clear(mut s.language)
+    s.language.epoch = s.source_epoch
+    s.language.version = s.merge.generation
+    s.language.root = s.root.clone()
+    s.language.ready = true
+    if command != "Find References" && command != "Go to Definition" && command != "Show Symbol Info" && command != "Rename Symbol" {
+        s.status = "Choose a schema definition or reference command."
+        return
+    }
+    let idx = schema_workspace(s)
+    if !idx.issue.is_empty() { s.status = idx.issue.clone(); return }
+    let caret = s.fields[s.active_line].selection.caret
+    let found: Option<SchemaSymbol> = for symbol in idx.symbols {
+        let h = symbol.hit
+        if h.path == s.doc.path && h.line == s.active_line && h.column <= caret && caret <= h.column+h.name.len() { break .Some(symbol.clone()) }
+    } else { .None }
+    let .Some(chosen) = found else { s.status = "Place the caret inside a schema definition name or a local reference."; return }
+    let .Some(decl) = schema_target(idx,chosen) else { s.status = "The reference has no matching local definition."; return }
+    s.language.schema_decl = .Some(decl.clone())
+    s.language.schema = move idx
+    if command == "Show Symbol Info" || command == "Go to Definition" {
+        s.language.mode = if command == "Go to Definition" { "Definitions" } else { "Symbol info" }
+        let hit = decl.hit.clone()
+        hit.signature = "${std.path.relative(s.root,decl.target)}#${decl.pointer}"
+        s.language.rows = [move hit]
+        return
+    }
+    s.language.mode = if command == "Rename Symbol" { "Rename Symbol" } else { "References" }
+    for sym in s.language.schema.symbols { if schema_bound(sym,decl) { s.language.rows.push(sym.hit.clone()) } }
+    s.language.prefix = decl.key.clone()
+    s.language.verified = true
+}
+
+priv fn schema_apply(mut s: Editor) needs { std.sys.Fs } {
+    let .Some(decl) = s.language.schema_decl else { return }
+    let name = s.language.rename
+    if name.is_empty() || name.len() > 128 || name == decl.key { s.status = "Enter a new definition name (up to 128 bytes)."; return }
+    for c in name.chars() { if c < 32 || c == 127 { s.status = "The name contains a control character."; return } }
+    let fresh = schema_workspace(s)
+    if !fresh.issue.is_empty() || !reference_unchanged(s.language.schema.sources,fresh.sources) {
+        s.status = "Workspace files changed or could not be verified. Preview the rename again."
+        return
+    }
+    let stem = decl.pointer[0..decl.pointer.len()-schema_segment(decl.key).len()]
+    let renamed = "$stem${schema_segment(name)}"
+    for sym in fresh.symbols {
+        if sym.target == decl.target && (sym.pointer == renamed || sym.pointer.starts_with("$renamed/")) {
+            s.status = "The destination pointer already has a definition or reference."
+            return
+        }
+
+    }
+    let encoded_name = std.json.encode(name)
+    let plans: Vec<serum.Document> = []
+    let paths = Set.new<str>()
+    let additions: u64 = 0
+    let snapshots = Map.new<str,str>()
+    for buf in fresh.sources { let _ = snapshots.insert(buf.path.clone(),buf.text.clone()) }
+    for sym in fresh.symbols {
+        if !schema_bound(sym,decl) || !paths.insert(sym.hit.path.clone()) { continue }
+        let .Some(doc) = reference_document(s,sym.hit.path) else { s.status = "A target file changed."; return }
+        if snapshots.lookup(doc.path) != .Some(serum.document_text(doc)) { s.status = "A target draft changed. Preview the rename again."; return }
+        for j in 0..fresh.symbols.len() {
+            let edit = fresh.symbols[fresh.symbols.len()-1-j]
+            if edit.hit.path != doc.path || !schema_bound(edit,decl) { continue }
+            let encoded_ref = if edit.definition { "" } else {
+                let pointer = "$renamed${edit.pointer[decl.pointer.len()..edit.pointer.len()]}"
+                std.json.encode("${edit.prefix}#${std.enc.percent_encode(pointer,.Path)}")
+            }
+            let encoded = if edit.definition { encoded_name } else { encoded_ref }
+            let h = edit.hit
+            if h.line >= doc.lines.len() || !source_at(doc.lines[h.line],h.column,h.name) ||
+                serum.edit_document(mut doc,h.line,h.column,h.line,h.column+h.name.len(),encoded[1..encoded.len()-1]).is_none() {
+                s.status = "A schema span changed. Preview the rename again."; return
+            }
+        }
+        let issue = serum.text_issue(serum.document_text(doc))
+        if !issue.is_empty() { s.status = move issue; return }
+        if tab_index(s,doc.path).is_none() && doc.path != s.doc.path { additions += 1 }
+        plans.push(move doc)
+    }
+    if s.tabs.order.len()+additions > DOCUMENT_TAB_LIMIT { s.status = DOCUMENT_TAB_LIMIT_MESSAGE; return }
+    reference_commit(mut s,plans)
+}

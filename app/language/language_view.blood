@@ -35,7 +35,7 @@ priv fn language_hover_hit(s: Editor, scene: ui.Scene<Action>) -> Option<serum.L
 priv fn language_hover(mut s: Editor, scene: ui.Scene<Action>) -> bool {
     let hint = ""
     if !s.language.mode.is_empty() { return false }
-    if language_enabled(s) && s.language.ready && language_hover_hit(s, scene) is .Some(hit) {
+    if language_enabled(s) && source_syntax(s.doc.path).blood && s.language.ready && language_hover_hit(s, scene) is .Some(hit) {
         if s.language.hovered is .Some(old) && old.line == hit.line && old.column == hit.column && old.path == hit.path {
             return false
         }

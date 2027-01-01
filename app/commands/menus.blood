@@ -41,7 +41,8 @@ priv fn menu_keycap(label: str) -> str {
 priv fn menu_available(s: Editor, label: str) -> bool {
     match label {
         "File" | "Edit" | "Selection" | "View" | "Go" | "Run" | "Terminal" | "Help" => true
-        "Rename Symbol" | "Go to Definition" | "Find References" | "Show Symbol Info" | "Show Suggestions" | "Show Diagnostics" => language_enabled(s)
+        "Rename Symbol" | "Go to Definition" | "Find References" | "Show Symbol Info" => language_enabled(s)
+        "Show Suggestions" | "Show Diagnostics" => language_enabled(s) && source_syntax(s.doc.path).blood
         "Save" => s.doc.dirty && !s.doc.path.is_empty()
         "New Terminal" => !s.terminal.active
         "Stop Terminal" | "Clear Terminal" => s.terminal.active

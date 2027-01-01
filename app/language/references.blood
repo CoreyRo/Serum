@@ -203,6 +203,10 @@ priv fn reference_apply(mut s: Editor, confirmed: bool = false) needs { std.sys.
     }
     if additions+s.tabs.order.len() > DOCUMENT_TAB_LIMIT { s.status = DOCUMENT_TAB_LIMIT_MESSAGE; return }
     if !confirmed { reference_propose(mut s, staged); return }
+    reference_commit(mut s, staged)
+}
+
+priv fn reference_commit(mut s: Editor, staged: [serum.Document]) {
     let original = s.doc.path.clone()
     let count = staged.len()
     for doc in staged {

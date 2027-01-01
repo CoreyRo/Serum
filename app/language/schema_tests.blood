@@ -1,0 +1,102 @@
+namespace serumapp
+
+test "Serum JSON schema resolves local imports and renames escaped pointers across drafts" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/project/lib")?
+        let library = "/project/lib/types.schema.json"
+        let entry = "/project/main.schema.json"
+        let other = "/project/other.schema.json"
+        let schema = r##"{"$defs":{"A/B~C":{"type":"string"}}}"##
+        let calls = r##"{"properties":{"real":{"$ref":"lib/types.schema.json#/$defs/A~1B~0C"},"other":{"$ref":"other.schema.json#/$defs/A~1B~0C"}},"examples":[{"$ref":"lib/types.schema.json#/$defs/A~1B~0C"}],"description":"A/B~C"}"##
+        std.sys.Fs.write_atomic(library,schema)?
+        std.sys.Fs.write_atomic(entry,calls)?
+        std.sys.Fs.write_atomic(other,schema)?
+        let s = Editor { root: "/project", folder: "/project", doc: serum.document("", "") }
+        open_editor_path(mut s,entry)
+        let pos = calls.find("lib/types")?
+        s.fields[0].select(pos,pos)
+        let cmds = ui.Cmds.new<Action>()
+        language_update(mut s,.Request("Find References"),mut cmds)
+        assert s.language.mode == "References" && s.language.rows.len() == 2
+        language_update(mut s,.Request("Go to Definition"),mut cmds)
+        assert s.doc.path == library && s.fields[0].selected() == "A/B~C"
+        language_update(mut s,.Request("Show Symbol Info"),mut cmds)
+        assert s.language.rows.len() == 1 && s.language.rows[0].signature.contains("types.schema.json#/")
+        language_update(mut s,.Request("Rename Symbol"),mut cmds)
+        assert s.language.verified && s.language.rows.len() == 2
+        let g = s.language.generation
+        language_update(mut s,.RenameInput(g,"New/Kind~"),mut cmds)
+        std.sys.Fs.write_atomic(other,r#"{}"#)?
+        language_update(mut s,.ApplyRename(g),mut cmds)
+        assert !s.doc.dirty && s.tabs.order.len() == 2
+        std.sys.Fs.write_atomic(other,schema)?
+        let assert .Some(parked) = s.tabs.parked.remove(entry)
+        let _ = serum.edit_document(mut parked.doc,0,0,0,0," ")
+        let _ = s.tabs.parked.insert(entry.clone(),move parked)
+        language_update(mut s,.ApplyRename(g),mut cmds)
+        assert !s.doc.dirty
+        let assert .Some(restored) = s.tabs.parked.remove(entry)
+        restored.doc = serum.document(entry,calls)
+        let _ = s.tabs.parked.insert(entry.clone(),move restored)
+        language_update(mut s,.ApplyRename(g),mut cmds)
+        assert s.doc.dirty && s.doc.lines[0].contains("New/Kind~")
+        resume_tab(mut s,entry)
+        assert s.doc.dirty && s.doc.lines[0].contains("New~1Kind~0") && s.doc.lines[0].contains("other.schema.json#/")
+        assert s.doc.lines[0].contains(r##""examples":[{"$ref":"lib/types.schema.json#/$defs/A~1B~0C"}]"##)
+        assert std.sys.Fs.read_text(library)? == schema && std.sys.Fs.read_text(entry)? == calls
+    }
+}
+
+test "Serum JSON schema declines ambiguous resources and duplicate keys and ignores opaque data" {
+    provide { std.sys.MemFs } {
+        let index = SchemaIndex {}
+        schema_parse(mut index,"/p/example.json",r##"{"examples":[{"$ref":"#/$defs/example"}],"$defs":{"example":{}}}"##)?
+        assert index.symbols.is_empty()
+        for text in [r##"{"$id":"alternate.json","$defs":{"x":{}}}"##,r##"{"$defs":{"x":{},"x":true}}"##,
+            r##"{"$ref":"#/$defs/a~4b"}"##,r##"{"$ref":"#/%XX"}"##,r##"{"$ref":"https://example.org/schema#/$defs/x"}"##,r##"{"$dynamicRef":"#x"}"##] {
+            let invalid = SchemaIndex {}
+            schema_parse(mut invalid,"/p/a.schema.json",text)?
+            assert !invalid.issue.is_empty()
+        }
+        let typed = SchemaIndex {}
+        schema_parse(mut typed,"/p/typed.json",r##"{"$schema":"https://json-schema.org/draft/2020-12/schema","$defs":{"one":{},"two":{}},"default":{"$ref":"#/$defs/one"},"properties":{"$ref":{"type":"string"}}}"##)?
+        assert typed.issue.is_empty() && typed.symbols.len() == 2
+    }
+}
+
+test "Serum JSON schema preserves nested scopes and decodes escaped pointer spellings" {
+    let idx = SchemaIndex {}
+    let text = r##"{"$defs":{"outer":{"$defs":{"sm\u0061ll":{"type":"string"}},"properties":{"value":{"$ref":"#/%24defs/outer/%24defs/small"}}},"small":{}},"const":{"$defs":{"fake":{}}},"allOf":[{"$ref":"#/$defs/small"}]}"##
+    schema_parse(mut idx,"/p/model.schema.json",text)?
+    assert idx.issue.is_empty() && idx.symbols.len() == 5
+    let assert .Some(inner) = schema_target(idx,idx.symbols[2])
+    let assert .Some(outer) = schema_target(idx,idx.symbols[4])
+    assert inner.key == "small" && inner.hit.name == r#"sm\u0061ll"# && inner.pointer != outer.pointer
+    assert schema_bound(idx.symbols[2],inner) && !schema_bound(idx.symbols[4],inner)
+}
+
+test "Serum JSON schema refuses unidentified resources and stale navigation targets" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/project")?
+        let path = "/project/main.schema.json"
+        let text = r##"{"$defs":{"Old":{}},"properties":{"v":{"$ref":"#/$defs/Old"}}}"##
+        std.sys.Fs.write_atomic(path,text)?
+        let s = Editor { root: "/project", folder: "/project", doc: serum.document("", "") }
+        open_editor_path(mut s,path)
+        let cmds = ui.Cmds.new<Action>()
+        let col = text.find("Old")?
+        s.fields[0].select(col,col)
+        language_update(mut s,.Request("Find References"),mut cmds)
+        let g = s.language.generation
+        assert s.language.rows.len() == 2
+        std.sys.Fs.write_atomic(path,text.replace("Old","Older"))?
+        language_update(mut s,.Pick(g,0),mut cmds)
+        assert s.status.contains("location changed") && s.fields[0].selection.is_empty()
+        std.sys.Fs.write_atomic(path,text)?
+        let unknown = "/project/consumer.schema.json"
+        std.sys.Fs.write_atomic(unknown,r##"{"$ref":"child.json#"}"##)?
+        std.sys.Fs.write_atomic("/project/child.json",r##"{"$ref":"main.schema.json#/$defs/Old"}"##)?
+        language_update(mut s,.Request("Rename Symbol"),mut cmds)
+        assert !s.language.verified && s.status.contains("identified schema set")
+    }
+}
