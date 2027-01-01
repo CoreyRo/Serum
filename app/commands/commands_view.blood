@@ -49,7 +49,7 @@ priv fn command_box(s: Editor, width: f32, mut v: ui.View<Action>) {
     let title = chrome_type(mut v, pa.title, 14.0)
     let muted = chrome_type(mut v, pa.muted, 13.0)
     let entry = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
-        border: .Some(edge), border_w: 1.0, radius: 2.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+        radius: 2.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     let input = v.style(ui.Style { color: .Some(color(pa.text)), caret_ink: .Some(color(pa.accent)), bg: .Some(color(pa.control)),
         border: .Some(color(pa.accent)), border_w: 1.0, radius: 2.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     v.col("command-launcher", ui.Box { w: .Fixed { pt: width }, h: .Hug, style: panel, pad: ui.Insets.all(10.0), gap: 5.0 }) { mut v =>
