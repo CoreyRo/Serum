@@ -4,6 +4,7 @@ priv struct SerumMenu {
     top: str = ""
     preferences: bool = false
     selected: u64 = 0
+    reveal: bool = false
     clipboard: Option<MenuClipboard> = .None
 }
 
@@ -80,7 +81,7 @@ priv fn menu_update(mut s: Editor, move a: MenuAction, mut cmds: ui.Cmds<Action>
     match move a {
         .Open(title) => {
             if (title != "Menus" && !menu_titles().contains(title)) || s.menu.top == title { s.menu = SerumMenu {}; return }
-            s.menu = SerumMenu { top: move title }
+            s.menu = SerumMenu { reveal: true, top: move title }
             s.menu.selected = menu_first(s)
         }
         .Dismiss => s.menu = SerumMenu {}
@@ -88,22 +89,22 @@ priv fn menu_update(mut s: Editor, move a: MenuAction, mut cmds: ui.Cmds<Action>
             if s.menu.preferences {
                 s.menu.preferences = false
                 let rows = menu_rows("File")
-                for i in 0..rows.len() { if rows[i] == "Preferences" { s.menu.selected = i } }
+                for i in 0..rows.len() { if rows[i] == "Preferences" { s.menu.selected = i; s.menu.reveal = true } }
             } else { s.menu = SerumMenu {} }
         }
         .Select(i) => {
             let rows = menu_rows(menu_list(s))
-            if i < rows.len() && menu_available(s, rows[i]) { s.menu.selected = i }
+            if i < rows.len() && menu_available(s, rows[i]) { s.menu.selected = i; s.menu.reveal = true }
         }
         .Execute(label) => {
             if !menu_available(s, label) { return }
             if menu_titles().contains(label) {
-                s.menu = SerumMenu { top: label.clone() }
+                s.menu = SerumMenu { reveal: true, top: label.clone() }
                 s.menu.selected = menu_first(s)
                 return
             }
             if label == "Preferences" {
-                s.menu = SerumMenu { top: "File", preferences: true }
+                s.menu = SerumMenu { reveal: true, top: "File", preferences: true }
                 s.menu.selected = menu_first(s)
                 return
             }

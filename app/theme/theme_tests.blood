@@ -15,11 +15,11 @@ test "Serum theme inherits installed colors and syntax by name and author across
         std.sys.Fs.write_atomic(file, original)?
         let loaded = serum_themes()
         assert loaded.follow && loaded.active.name == "Day" && loaded.active.author == "B"
-        assert loaded.choices.len() == 4 && loaded.active.rail == 0xeeeeee && loaded.active.surface == 0xeeeef0
+        assert loaded.choices.len() == 5 && loaded.active.rail == 0xeeeeee && loaded.active.surface == 0xeeeef0
         assert loaded.active.text == 0x010203 && loaded.active.bg == 0xfefefe && loaded.active.accent == 0x003366
         assert loaded.active.keyword == 0x400011 && loaded.active.function == 0x0000ff && loaded.active.string == 0x305522
         assert loaded.active.comment == loaded.active.muted
-        assert serum_save_theme(.Some(loaded.choices[2].clone()))
+        assert serum_save_theme(.Some(loaded.choices[3].clone()))
         let override = serum_themes()
         assert !override.follow && override.active.author == "A" && override.active.bg == 0x121212
         assert override.parent.author == "B" && std.sys.Fs.read_text(file)? == original
@@ -37,18 +37,53 @@ test "Serum theme limits reads to the appearance export and falls back safely fo
         std.sys.Fs.make_dir_all(folder)?
         std.sys.Fs.write_atomic(std.path.join(folder, "pulse-history.json"), "{\"appearance\":{\"theme\":\"One Dark Pro\",\"author\":\"binaryify\"}}")?
         let defaults = serum_themes()
-        assert defaults.follow && defaults.active.name == "Blood" && defaults.active.bg == 0x0a0a0a
-        assert defaults.active.accent == 0xff4057 && defaults.choices.len() == 2
+        assert defaults.follow && defaults.active.name == "Material Dark+" && defaults.active.bg == 0x1e1e1e
+        assert defaults.active.accent == 0x007acc && defaults.choices.len() == 3
         let sidecar = std.path.join(folder, "serum-themes.json")
         std.sys.Fs.write_atomic(sidecar, "{\"theme\":\"One Dark Pro\",\"author\":\"binaryify\",\"saved\":[]}")?
         assert serum_themes().active.bg == 0x282c34
         assert serum_save_theme(.Some(SerumTheme { name: "Removed", author: "uninstalled" }))
         assert serum_themes().follow && serum_themes().active.name == "One Dark Pro"
         std.sys.Fs.write_atomic(sidecar, "{\"theme\":\"Corrupt\",\"author\":\"Theme\",\"saved\":[{\"name\":\"Corrupt\",\"author\":\"Theme\",\"background\":\"#ZZZZZZ\",\"foreground\":\"#000000\",\"accent\":\"#113355\"}]}")?
-        assert serum_themes().active.name == "Blood"
+        assert serum_themes().active.name == "Material Dark+"
         std.sys.Fs.write_atomic(sidecar, "{bad")?
-        assert serum_themes().active.name == "Blood"
+        assert serum_themes().active.name == "Material Dark+"
         assert !serum_save_theme(.Some(SerumTheme { name: "bad\nname" }))
+    }
+}
+
+test "Serum theme keeps explicit Blood and Material Dark+ overrides across Sinus changes" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        theme_fixture_folders()
+        let folder = serum_theme_folder(true)
+        std.sys.Fs.make_dir_all(folder)?
+        let file = std.path.join(folder, "serum-themes.json")
+        let fresh = serum_themes()
+        let pa = fresh.active
+        assert fresh.follow && pa.name == "Material Dark+" && pa.author == "SteveSevetS"
+        assert pa.bg == 0x1e1e1e && pa.rail == pa.bg && pa.surface == 0x252526
+        assert pa.control == 0x2b2b2b && pa.text == 0xeeffff && pa.accent == 0x007acc
+        assert pa.keyword == 0x569cd6 && pa.number == 0xb5cea8 && pa.string == 0xce9178
+        assert pa.comment == 0x6a9955 && pa.type_name == 0x4ec9b0 && pa.function == 0xdcdcaa
+        assert pa.property == 0x9cdcfe && pa.operator == 0xd4d4d4
+        assert chrome_contrast(pa.line, pa.surface) >= 3.0
+        assert chrome_contrast(pa.selected, selected_ink(pa)) >= 4.5
+        assert chrome_contrast(pa.accent, pa.on_accent) >= 4.5
+        assert theme_read(false).is_empty()
+        let blood = blood_theme()
+        std.sys.Fs.write_atomic(file, std.json.encode(SharedAppearance { theme: blood.name.clone(), author: blood.author.clone() }))?
+        let parent = serum_themes()
+        assert parent.follow && parent.active.name == "Blood" && parent.active.bg == 0x0a0a0a
+        assert parent.active.accent == 0xff4057 && parent.active.keyword == 0xff4057
+        assert serum_save_theme(.Some(pa.clone()))
+        let local = serum_themes()
+        assert !local.follow && local.active.name == pa.name && local.parent.name == "Blood"
+        assert serum_save_theme(.Some(blood.clone()))
+        std.sys.Fs.write_atomic(file, std.json.encode(SharedAppearance { theme: pa.name.clone(), author: pa.author.clone() }))?
+        let swapped = serum_themes()
+        assert !swapped.follow && swapped.active.name == "Blood" && swapped.parent.name == pa.name
+        assert serum_save_theme(.None)
+        assert serum_themes().follow && serum_themes().active.name == pa.name
     }
 }
 
@@ -57,6 +92,6 @@ test "Serum theme ignores relative profile locations and never uses a project pr
         for key in ["LOCALAPPDATA", "USERPROFILE", "HOME", "XDG_DATA_HOME"] { std.sys.Env.Test.set(key, "relative") }
         assert serum_theme_folder(true).is_empty() && serum_theme_folder(false).is_empty()
         assert !serum_save_theme(.Some(SerumTheme {}))
-        assert serum_themes().active.name == "Blood"
+        assert serum_themes().active.name == "Material Dark+"
     }
 }

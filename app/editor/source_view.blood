@@ -12,11 +12,13 @@ priv fn source_sync(mut s: Editor, mut runner: ui.app.Runner<Window, Action>) ->
     let .Some(index) = runner.find_slot(.Main) else { return false }
     let .Some(slot) = runner.take_slot(index) else { return false }
     defer runner.restore_slot(index, move slot)
+    let moved = popup_sync(mut s, slot.session.scene)
+    let scrolled = popup_reveal(mut s, mut slot.session.scene)
     let selection = source_selection(mut s, slot.session.scene)
     let previous = s.language.generation
     language_refresh(mut s, false)
     let hover = language_hover(mut s, slot.session.scene)
-    selection || hover || previous != s.language.generation && !s.language.mode.is_empty()
+    scrolled || moved || selection || hover || previous != s.language.generation && !s.language.mode.is_empty()
 }
 
 // Only adopt native offsets from the exact field revision drawn for this tab.

@@ -1,0 +1,145 @@
+namespace serumapp
+
+priv fn popup_draw(s: Editor, mut v: ui.View<Action>) { draw(.Main, s, mut v) }
+
+test "Serum popup menus fit their rows and sit under the originating header" {
+    let s = menu_test_editor()
+    for width in [540.0f32, 1280.0] {
+        let scene = ui.Scene.open<Action>(1536, width, 590.0)
+        scene.prefer(.Instant)
+        let window = ui.Window.headless(.Dark)
+        let root = ui.key("serum").child("serum-menu-overlay")
+        for name in ["Help", "File", "View", "Menus"] {
+            s.menu = SerumMenu { top: name.clone() }
+            scene.invalidate()
+            let _ = scene.step_with(s, mut window, ui.OutlineText {}, popup_draw)
+            let assert .Some(panel) = scene.rect_of(root.child("pos-$name").child(name))
+            assert panel.w <= 340.0 && panel.h == menu_panel_height(name)
+            if name == "Help" { assert panel.w <= 254.0 }
+            assert panel.x >= 0.0 && panel.x + panel.w <= width
+            if name != "Menus" || menu_compact(width) {
+                let anchor = root.child("headers").child(if menu_compact(width) { "compact" } else { name })
+                let assert .Some(button) = scene.rect_of(anchor)
+                assert panel.x <= button.x + button.w && button.x <= panel.x + panel.w
+                assert panel.y >= button.y + button.h && panel.y <= button.y + button.h + 6.0
+            }
+        }
+    }
+}
+
+test "Serum popup command launcher fits empty and single results without darkening the workspace" {
+    provide { std.sys.MemFs } {
+        let s = menu_test_editor()
+        let cmds = ui.Cmds.new<Action>()
+        let _ = command_update(mut s, .Palette, mut cmds)
+        let root = ui.key("serum").child("command-overlay")
+        let panel = root.child("position").child("command-launcher")
+        for width in [360.0f32, 1280.0] {
+            let scene = ui.Scene.open<Action>(1024, width, 590.0)
+            scene.prefer(.Instant)
+            let window = ui.Window.headless(.Dark)
+            for query in ["Keyboard Shortcuts", "no_command_matches_this"] {
+                let _ = command_update(mut s, .Query(query.clone()), mut cmds)
+                scene.invalidate()
+                let _ = scene.step_with(s, mut window, ui.OutlineText {}, popup_draw)
+                let assert .Some(box) = scene.rect_of(panel)
+                assert box.w <= 352.0 && box.x >= 0.0 && box.x + box.w <= width && box.h < 144.0
+                let id = if s.commands.matches.is_empty() { "empty" } else { "result-0" }
+                let assert .Some(row) = scene.rect_of(panel.child(id))
+                assert row.y + row.h <= box.y + box.h && box.y + box.h <= row.y + row.h + 14.0
+                let assert .Some(outside) = scene.control(root.child("dismiss"))
+                assert scene.pick(.Control, width - 3.0, 480.0) == .Some(outside)
+                let assert .Some(slot) = scene.slab.v.decl.find(root.child("dismiss"))
+                let assert .Some(bg) = scene.slab.v.decl.style_of(slot.to_u64()).bg
+                assert bg.a == 0.0
+            }
+        }
+    }
+}
+
+test "Serum popup theme and run controls do not resize the editor or span the whole window" {
+    let s = picker_fixture()
+    let base = ui.key("serum").child("desktop")
+    for width in [540.0f32, 1280.0] {
+        let scene = ui.Scene.open<Action>(1536, width, 590.0)
+        scene.prefer(.Instant)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, popup_draw)
+        let assert .Some(before) = scene.rect_of(base.child("panes"))
+        for name in ["theme", "run"] {
+            s.theme_open = name == "theme"
+            s.run = RunState { open: name == "run", folder: "/src", compiler: "/usr/bin/blood" }
+            scene.invalidate()
+            let _ = scene.step_with(s, mut window, ui.OutlineText {}, popup_draw)
+            let assert .Some(after) = scene.rect_of(base.child("panes"))
+            assert before.y == after.y && before.h == after.h
+            let id = if s.theme_open { "theme-picker" } else { "run-review" }
+            let trigger = if s.theme_open { "theme-button" } else { "run" }
+            let root = ui.key("serum").child("$name-overlay")
+            let assert .Some(panel) = scene.rect_of(root.child("position").child(id))
+            let assert .Some(button) = scene.rect_of(base.child("toolbar").child(trigger))
+            assert panel.w <= 450.0 && panel.w < width && panel.x + panel.w <= width
+            assert panel.y >= button.y + button.h && panel.y <= button.y + button.h + 9.0
+            assert panel.x <= button.x + button.w && panel.x + panel.w >= button.x
+            assert panel.y + panel.h <= 590.0 && panel.h <= 255.0
+        }
+        s.run.open = false
+    }
+}
+
+test "Serum popup keyboard selection reveals the last and first rows in short menus" {
+    let s = menu_test_editor()
+    let cmds = ui.Cmds.new<Action>()
+    menu_update(mut s, .Open("File"), mut cmds)
+    let scene = ui.Scene.open<Action>(1536, 1180.0, 218.0)
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(.Dark)
+    let root = ui.key("serum").child("serum-menu-overlay")
+    let key = root.child("pos-File").child("File")
+    let rows = menu_rows("File")
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, popup_draw)
+    let assert .Some(panel) = scene.rect_of(key)
+    assert panel.h < menu_panel_height("File")
+    let _ = popup_reveal(mut s, mut scene)
+    menu_update(mut s, .Select(menu_step(s, rows, s.menu.selected, true)), mut cmds)
+    assert rows[s.menu.selected] == "Close Window"
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, popup_draw)
+    assert popup_reveal(mut s, mut scene)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, popup_draw)
+    let assert .Some(last) = scene.rect_of(key.child("row-${s.menu.selected}"))
+    assert last.y >= panel.y && last.y+last.h <= panel.y+panel.h+1.0
+    assert !popup_reveal(mut s, mut scene)
+    menu_update(mut s, .Select(menu_step(s, rows, s.menu.selected, false)), mut cmds)
+    assert s.menu.selected == 0
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, popup_draw)
+    assert popup_reveal(mut s, mut scene)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut window, ui.OutlineText {}, popup_draw)
+    let assert .Some(first) = scene.rect_of(key.child("row-0"))
+    assert first.y >= panel.y && first.y+first.h <= panel.y+panel.h
+}
+
+test "Serum popup short windows page the palette and clip scrolling lists within the viewport" {
+    provide { std.sys.MemFs } {
+        let s = menu_test_editor()
+        let cmds = ui.Cmds.new<Action>()
+        let _ = command_update(mut s, .Palette, mut cmds)
+        let scene = ui.Scene.open<Action>(1536, 440.0, 292.0)
+        scene.prefer(.Instant)
+        let window = ui.Window.headless(.Dark)
+        let launcher = ui.key("serum").child("command-overlay").child("position").child("command-launcher")
+        let rows = command_page(s.commands, 292.0)
+        assert rows >= 1 && rows < 7 && rows < s.commands.matches.len()
+        for i in 0..s.commands.matches.len() {
+            scene.invalidate()
+            let _ = scene.step_with(s, mut window, ui.OutlineText {}, popup_draw)
+            let assert .Some(panel) = scene.rect_of(launcher)
+            let assert .Some(row) = scene.rect_of(launcher.child("result-$i"))
+            assert panel.y+panel.h <= 292.0 && row.y >= panel.y && row.y+row.h <= panel.y+panel.h
+            let _ = command_update(mut s, .Move(false, 1), mut cmds)
+        }
+    }
+}

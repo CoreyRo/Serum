@@ -8,24 +8,43 @@ priv fn command_keys(mut v: ui.View<Action>) {
 
 priv fn command_overlay(s: Editor, mut v: ui.View<Action>) {
     if s.confirm || !s.commands.open { return }
-    v.key(.Escape, ui.Mods {}, .Command(.Dismiss))
-    let width = std.num.min(540.0, std.num.max(0.0, v.width()-12.0))
-    let left = (v.width()-width)/2.0
-    let shield = v.style(ui.Style { overlay: true, blocks_input: true })
+    let rows = command_page(s.commands, v.height())
+    let width = command_width(s.commands, rows, mut v)
+    let rect = popup_placement(s, width, 122.0 + rows.to_f32()*35.0, mut v)
+    let shield = popup_shield(mut v)
     v.stack("command-overlay", ui.Box { w: .Fill, h: .Fill, style: shield }) { mut v =>
-        v.button_box("dismiss", "", .Fill, .Fill, shield, .Command(.Dismiss))
-        v.decorative()
-        v.col("position", ui.Box { pad: ui.Insets { left, top: 36.0 } }) { mut v =>
-            command_box(s, width, mut v)
+        popup_dismiss(mut v, .Command(.Dismiss))
+        v.key(.Escape, ui.Mods {}, .Command(.Dismiss))
+        v.col("position", ui.Box { pad: ui.Insets { left: rect.x, top: rect.y } }) { mut v =>
+            command_box(s, rect.w, rect.h, rows, mut v)
         }
     }
+}
+
+// Keep the heading, query and page controls in reach even in a short window.
+priv fn command_page(picker: CommandState, height: f32) -> u64 {
+    let room = height - if picker.limited { 230.0 } else { 206.0 }
+    std.num.clamp((std.num.max(0.0, room) / 35.0).to_u64(), 1u64, 7u64)
+}
+
+priv fn command_width(picker: CommandState, rows: u64, mut v: ui.View<Action>) -> f32 {
+    let first = picker.selected/rows*rows
+    let width: f32 = 288.0
+    for i in first..std.num.min(first+rows, picker.matches.len()) {
+        let item = picker.entries[picker.matches[i].index]
+        let text = if picker.files { item.detail.clone() } else { item.label.clone() }
+        let label = v.measure_text(text, ui.Font.sized(14.0, ui.FACE_REGULAR))
+        let extra = if picker.files { 24.0 } else { v.measure_text(item.detail, ui.Font.sized(12.0, ui.FACE_REGULAR)) }
+        width = std.num.max(width, label + extra + 54.0)
+    }
+    std.num.min(520.0, width)
 }
 
 priv fn command_result(item: CommandEntry, files: bool, selected: bool, index: u64, pa: SerumTheme, mut v: ui.View<Action>) {
     let label = if files { item.detail.clone() } else { item.label.clone() }
     let shortcut = if files { "" } else { item.detail.clone() }
-    let row = v.style(ui.Style { bg: .Some(color(if selected { pa.selected } else { pa.surface })),
-        hover_bg: .Some(color(pa.hover)), radius: 2.0, clip_children: true })
+    let row = v.style(ui.Style { bg: .Some(color(if selected { serum_mix(pa.surface, pa.title, 0.08) } else { pa.surface })),
+        hover_bg: .Some(color(pa.hover)), radius: 6.0, clip_children: true })
     let text = chrome_type(mut v, pa.text, 14.0)
     let hint = chrome_type(mut v, if selected { pa.text } else { pa.muted }, 12.0)
     v.row("result-$index", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, style: row,
@@ -40,19 +59,17 @@ priv fn command_result(item: CommandEntry, files: bool, selected: bool, index: u
     }
 }
 
-priv fn command_box(s: Editor, width: f32, mut v: ui.View<Action>) {
+priv fn command_box(s: Editor, width: f32, max_h: f32, rows: u64, mut v: ui.View<Action>) {
     let picker = s.commands
     let pa = s.themes.active
-    let edge = color(chrome_edge(pa))
-    let panel = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(pa.surface)),
-        border: .Some(edge), border_w: 1.0, shadow_alpha: 0.20, shadow_dy: 2.0, shadow_blur: 6.0 })
+    let panel = popup_panel(pa, mut v)
     let title = chrome_type(mut v, pa.title, 14.0)
     let muted = chrome_type(mut v, pa.muted, 13.0)
     let entry = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
-        radius: 2.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+        radius: 6.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     let input = v.style(ui.Style { color: .Some(color(pa.text)), caret_ink: .Some(color(pa.accent)), bg: .Some(color(pa.control)),
-        border: .Some(color(pa.accent)), border_w: 1.0, radius: 2.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
-    v.col("command-launcher", ui.Box { w: .Fixed { pt: width }, h: .Hug, style: panel, pad: ui.Insets.all(10.0), gap: 5.0 }) { mut v =>
+        border: .Some(color(pa.accent)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    v.scroll("command-launcher", ui.Box { w: .Fixed { pt: width }, h: .Hug, max_h, style: panel, pad: ui.Insets.all(10.0), gap: 5.0 }) { mut v =>
         v.row("heading", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             serum_icon(mut v, "icon", if picker.files { "folder" } else { "search" }, 16.0, pa.accent)
             v.text_box("title", if picker.files { "Quick Open File" } else { "Command Palette" }, .Fill, .Hug, title)
@@ -65,20 +82,20 @@ priv fn command_box(s: Editor, width: f32, mut v: ui.View<Action>) {
         v.on_key(.Enter, ui.Mods {}, .Command(.Accept))
         v.on_key(.Up, ui.Mods {}, .Command(.Move(true, 1)))
         v.on_key(.Down, ui.Mods {}, .Command(.Move(false, 1)))
-        v.on_key(.PageUp, ui.Mods {}, .Command(.Move(true, 7)))
-        v.on_key(.PageDown, ui.Mods {}, .Command(.Move(false, 7)))
-        let first = picker.selected/7*7
-        for i in first..std.num.min(first+7, picker.matches.len()) {
+        v.on_key(.PageUp, ui.Mods {}, .Command(.Move(true, rows)))
+        v.on_key(.PageDown, ui.Mods {}, .Command(.Move(false, rows)))
+        let first = picker.selected/rows*rows
+        for i in first..std.num.min(first+rows, picker.matches.len()) {
             let item = picker.entries[picker.matches[i].index]
             command_result(item, picker.files, i == picker.selected, i, pa, mut v)
         }
         if picker.matches.is_empty() { v.text_box("empty", if picker.files { "No matching files" } else { "No matching commands" }, .Fill, .Hug, muted) }
         if picker.limited { v.text_box("limit", "Project index limit reached", .Fill, .Hug, muted) }
-        if picker.matches.len() > 7 {
+        if picker.matches.len() > rows {
             v.row("pages", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 v.text_box("count", "${picker.selected+1} of ${picker.matches.len()}", .Fill, .Hug, muted)
-                if first > 0 { v.button_box("previous", "Previous", .Hug, .Fixed { pt: 26.0 }, entry, .Command(.Move(true, 7))) }
-                if first+7 < picker.matches.len() { v.button_box("next", "Next", .Hug, .Fixed { pt: 26.0 }, entry, .Command(.Move(false, 7))) }
+                if first > 0 { v.button_box("previous", "Previous", .Hug, .Fixed { pt: 26.0 }, entry, .Command(.Move(true, rows))) }
+                if first+rows < picker.matches.len() { v.button_box("next", "Next", .Hug, .Fixed { pt: 26.0 }, entry, .Command(.Move(false, rows))) }
             }
         }
     }

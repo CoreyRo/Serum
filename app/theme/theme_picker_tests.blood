@@ -1,7 +1,7 @@
 namespace serumapp
 
 priv fn picker_fixture() -> Editor {
-    let parent = SerumTheme { name: "Blood", author: "Sinus" }
+    let parent = blood_theme()
     let themes = SerumThemes { active: parent.clone(), parent: parent.clone(), follow: true,
         choices: [parent.clone(), SerumTheme { name: "One Dark Pro", author: "binaryify" },
             SerumTheme { name: "Dawn", author: "Day" }, SerumTheme { name: "Dawn", author: "Night" },
@@ -10,34 +10,32 @@ priv fn picker_fixture() -> Editor {
         doc: serum.document("file.blood", ""), fields: [ui.TextField {}] }
 }
 
-test "Serum theme picker shows follow reset and custom choices beside an empty document" {
+test "Serum theme picker uses clickable rows and a single check instead of per-theme actions" {
     let s = picker_fixture()
-    assert s.themes.follow
     s.theme_open = true
-    s.theme_page = 1
-    let scene = ui.Scene.open<Action>(256, 850.0, 540.0)
-    let window = ui.Window.headless(.Dark)
-    let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => draw(.Main, s, mut v) })
-    let base = ui.key("serum").child("desktop")
-    assert scene.control(base.child("toolbar").child("theme-button")).is_some()
-    let chooser = base.child("theme-picker")
-    for key in ["follow", "back", "done"] { assert scene.control(chooser.child("header").child(key)).is_some() }
-    assert scene.control(chooser.child("header").child("more")).is_none()
-    let .Some(button) = scene.rect_of(chooser.child("theme-4").child("choose")) else { assert false; return }
-    assert button.x >= 0.0 && button.x + button.w <= 850.0 && button.h == 30.0
-    let .Some(panes) = scene.rect_of(base.child("panes")) else { assert false; return }
-    assert button.y + button.h <= panes.y && panes.h > 0.0
-    let .Some(divider) = scene.rect_of(chooser.child("header-edge")) else { assert false; return }
-    assert divider.h == 1.0 && divider.w > 0.0 && divider.y + divider.h <= button.y
-    s.theme_page = 0
-    scene.invalidate()
-    let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => draw(.Main, s, mut v) })
-    for i in 1..4 {
-        let .Some(edge) = scene.rect_of(chooser.child("choice-edge-$i")) else { assert false; return }
-        let .Some(before) = scene.rect_of(chooser.child("theme-${i-1}").child("choose")) else { assert false; return }
-        let .Some(after) = scene.rect_of(chooser.child("theme-$i").child("choose")) else { assert false; return }
-        assert edge.h == 1.0 && edge.w == divider.w
-        assert before.y + before.h <= edge.y && edge.y + edge.h <= after.y
+    let chooser = theme_list_key()
+    for width in [360.0f32, 850.0] {
+        let scene = ui.Scene.open<Action>(768, width, 540.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, popup_draw)
+        let assert .Some(panel) = scene.rect_of(chooser)
+        let assert .Some(first) = scene.rect_of(chooser.child("choice-0"))
+        assert panel.w <= 414.0 && panel.x + panel.w <= width && first.w >= panel.w-18.0
+        assert scene.control(chooser.child("choice-0")).is_some()
+        assert scene.rect_of(chooser.child("choice-0").child("check")).is_some()
+        let prior = first
+        for i in 1..6 {
+            let id = chooser.child("choice-$i")
+            let assert .Some(row) = scene.rect_of(id)
+            let assert .Some(control) = scene.control(id)
+            assert scene.pick(.Control, row.x+3.0, row.y+row.h/2.0) == .Some(control)
+            assert scene.pick(.Control, row.x+row.w-3.0, row.y+row.h/2.0) == .Some(control)
+            assert scene.rect_of(id.child("check")).is_none()
+            assert scene.control(id.child("choose")).is_none()
+            assert row.y >= prior.y+prior.h && row.y+row.h <= panel.y+panel.h
+            prior = row
+        }
+        assert prior.y+prior.h+10.0 >= panel.y+panel.h
     }
 }
 
@@ -51,16 +49,15 @@ test "Serum theme picker applies saved identity follows Sinus and keeps the draf
         let _ = change_span(mut s, 0, 0, 0, 0, "猫")
         s.fields[0].select(3, 0)
         theme_action(mut s, .Toggle)
-        theme_action(mut s, .Page(2))
-        assert s.theme_open && s.theme_page == 0
-        theme_action(mut s, .Choose(4))
+        theme_action(mut s, .Focus(5))
+        assert s.theme_open && s.theme_cursor == 5
+        theme_action(mut s, .Choose(5))
         assert s.themes.follow && s.theme_open
-        theme_action(mut s, .Page(1))
         theme_action(mut s, .Choose(4))
         assert !s.themes.follow && !s.theme_open && s.themes.active.name == "Ocean"
         assert s.themes.active.author == "Community" && s.themes.active.bg == 0x07162b
         theme_action(mut s, .Toggle)
-        assert s.theme_page == 1
+        assert s.theme_cursor == 5
         theme_action(mut s, .Follow)
         assert !s.theme_open && s.themes.follow && s.themes.active.name == "Blood"
         assert s.doc.dirty && serum.document_text(s.doc) == "猫"

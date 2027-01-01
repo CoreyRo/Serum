@@ -66,9 +66,9 @@ To resolve a Git conflict, open **Source Control** and select a file under **Mer
 
 ### Choose a theme
 
-Serum follows your Sinus theme by default. At startup it reads theme names, authors and colors from `serum-themes.json`, a separate file that Sinus exports without conversation history. If the export is missing or invalid, Serum uses the **Blood** palette.
+Serum follows your Sinus theme by default. At startup it reads theme names, authors and colors from `serum-themes.json`, a separate file that Sinus exports without conversation history. If the export is missing or invalid, Serum uses **Material Dark+**. You can still choose **Blood** or **One Dark Pro** in the theme picker.
 
-Select **Theme: Follow Sinus** in the toolbar to choose a color scheme for Serum alone. Serum saves your choice in its own `theme.json` in your user profile. To reset it, open **Color theme** and select **Follow Sinus**. Restart Serum to pick up later changes from Sinus.
+Select **Theme** in the toolbar to choose a color scheme for Serum alone. Serum saves your choice in its own `theme.json` in your user profile. To reset it, open **Color theme** and select **Follow Sinus**. Restart Serum to pick up later changes from Sinus.
 
 ## Install Serum
 
