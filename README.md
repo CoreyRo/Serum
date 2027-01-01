@@ -187,6 +187,8 @@ bash ./scripts/build-linux.sh
 ./serum .
 ~~~
 
+For local Aorta checks, use a trusted Linux build and install it at `~/.local/bin/aorta`, add its directory to PATH, or set `AORTA_BIN` to its absolute path. When installed, the test and build scripts use Python 3 to validate `aorta doctor` and select the Blood 0.0.29 compiler it reports. See the [Linux host instructions](.agents/skills/aorta/SKILL.md#linux-host).
+
 Keep `lib/libwgpu_native.so` with the Linux executable.
 
 ## License and trademarks

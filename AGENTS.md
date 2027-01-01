@@ -6,4 +6,4 @@ Serum pins Blood 0.0.29. Run workspace checks from the repository root containin
 
 Run the smallest relevant regression first. Before handoff run Aorta `finish` for the workspace and use the platform build script for the application. With concurrent workers, have one owner run the integrated gates to avoid simultaneous builds in a shared checkout. Report each package, actual pass counts, cached results and any remaining platform checks.
 
-On Linux, run the same pinned Blood compiler natively. Check its version, then run `blood check`, `blood lint`, `blood test` from the workspace root and run `bash scripts/build-linux.sh` for the application. Aorta 0.3.1 is distributed for Windows x64.
+On Linux, run the same pinned Blood compiler natively. Check its version, then run `blood check`, `blood lint`, `blood test` from the workspace root and run `bash scripts/build-linux.sh` for the application. Use the [Linux host instructions](.agents/skills/aorta/SKILL.md#linux-host) with a locally built native Aorta when available.
