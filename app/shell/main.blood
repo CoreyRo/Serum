@@ -4,6 +4,7 @@ namespace serumapp
 priv enum Window { Main }
 
 priv enum Action {
+    CompilerTick
     Language(LanguageAction)
     Open(str), Save, Close, Discard(str), ReviewNext(str), Cancel
     Merge(MergeAction), Scm(ScmAction)
@@ -97,6 +98,7 @@ priv fn update(mut s: Editor, move action: Action, mut cmds: ui.Cmds<Action>) ne
     let next = s.fields.len()
     let scope = ui.Id.none()
     match move action {
+        .CompilerTick => ()
         .Language(change) => language_update(mut s, move change, mut cmds)
         .Merge(change) => merge_update(mut s, move change)
         .Scm(_) => return
@@ -198,6 +200,7 @@ priv fn shell(s: Editor, mut windows: ui.app.Shell<Window, Action>) {
     windows.window(.Main, "$mark$label  ·  Serum", 1280.0, 800.0)
     windows.on_close(.Close)
     if s.terminal.active { windows.every("terminal", std.time.millis(65), .TerminalTick) }
+    if s.language.pending.is_some() { windows.every("blood", std.time.millis(80), .CompilerTick) }
 }
 
 pub fn main() -> u8 {
@@ -209,6 +212,7 @@ pub fn main() -> u8 {
         }
         if args.len() > 1 { return 2 }
         let state = startup(if args.is_empty() { "." } else { args[0].clone() })
+        state.language.compiler = true
         let runner = ui.app.Runner.open<Window, Action>()
         defer runner.close()
         for face in [18u8, 19u8, 20u8] { runner.font(face, settings_font(face)) }
@@ -217,10 +221,16 @@ pub fn main() -> u8 {
         let replies = std.sync.Channel.new<TerminalNotice>(8)
         defer std.sync.Channel.release(move replies)
         let code: u8 = 0
+        let queries = std.sync.Channel.new<CompilerQuery>(1)
+        defer std.sync.Channel.release(move queries)
+        let answers = std.sync.Channel.new<CompilerAnswer>(2)
+        defer std.sync.Channel.release(move answers)
         scope {
+            let compiler = fork { provide { std.sys.Env.Snapshot } { compiler_worker(queries, answers) } }
             let task = fork { provide { std.sys.Env.Snapshot } { terminal_worker(requests, replies) } }
             while runner.next(mut state, shell, draw, { mut s, move action, mut cmds =>
-                dispatch(mut s, move action, mut cmds, requests, replies)
+                if action is .CompilerTick { compiler_tick(mut s, queries, answers, mut cmds) }
+                else { dispatch(mut s, move action, mut cmds, requests, replies) }
             }) {
                 if runner.has_open_error(.Main) { code = 1; break }
                 if menu_clipboard(mut state, mut runner) { runner.invalidate(.Main) }
@@ -228,6 +238,9 @@ pub fn main() -> u8 {
             }
             requests.close()
             replies.close()
+            queries.close()
+            answers.close()
+            std.tasks.Task.join_ok(move compiler)
             std.tasks.Task.join_ok(move task)
         }
         code

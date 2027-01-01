@@ -1,0 +1,132 @@
+namespace serumapp
+
+test "Serum compiler insight uses Blood hover and definition on a real unsaved buffer" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("serum-compiler")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = serum.project_path(temp.path())
+        let path = serum.project_path(temp.join("draft name.blood")?)
+        std.sys.Fs.write_atomic(temp.join("package.blood")?, "Package { name: \"sketch\", version: \"0.1.0\" }")?
+        std.sys.Fs.write_atomic(path, "namespace sketch\npub fn saved() -> u64 { 1 }")?
+        let text = "namespace sketch\npub fn grow(input: u64) -> u64 { input + 1 }\npub fn double() -> u64 { grow(12) }\n"
+        let docs = [CompilerBuffer { path: path.clone(), text: text.clone() }]
+        let index = serum.language_index(root, [serum.document(path, text)])
+        let assert .Some(call) = serum.language_hit_at(index, path, 2, 26)
+        let info = compiler_lookup(root, docs, call)
+        assert info.signature.contains("sketch.grow(input: u64) -> u64")
+        let assert .Some(target) = info.location
+        assert target.uri == compiler_uri(path)
+        assert target.range.start.line == 1 && target.range.start.character == 7
+        let assert .Some(local) = serum.language_hit_at(index, path, 1, 34)
+        let assert .Some(ref) = compiler_lookup(root, docs, local).location
+        assert ref.range.start.line == 1 && ref.range.start.character == 12
+        let s = source_fixture(path, text)
+        s.root = root.clone()
+        s.folder = root.clone()
+        s.language.compiler = true
+        s.active_line = 1
+        s.fields[1].select(34, 34)
+        let commands = ui.Cmds.new<Action>()
+        language_update(mut s, .Request("Go to Definition"), mut commands)
+        assert s.language.pending.is_some() && s.fields[1].selection.is_empty()
+        compiler_accept(mut s, CompilerAnswer { ticket: s.language.ticket, insight: CompilerInsight { location: .Some(ref.clone()) } }, mut commands)
+        assert s.active_line == 1 && s.fields[1].selection.anchor == 12 && s.fields[1].selection.caret == 17
+        assert std.sys.Fs.read_text(path)?.contains("saved()")
+    }
+}
+
+test "Serum compiler insight rejects stale replies and falls back when Blood has no target" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/project")?
+        std.sys.Fs.write_atomic("/project/package.blood", "Package { name: \"test\", version: \"0.1.0\" }")?
+        assert run_compiler_path("/project").is_empty()
+        let s = source_fixture("/project/code.blood", "fn same() {}\nfn caller() { same() }")
+        s.active_line = 1
+        s.fields[1].select(15, 15)
+        s.language.compiler = true
+        let commands = ui.Cmds.new<Action>()
+        language_update(mut s, .Request("Go to Definition"), mut commands)
+        let old = s.language.ticket
+        language_update(mut s, .Request("Go to Definition"), mut commands)
+        compiler_accept(mut s, CompilerAnswer { ticket: old, insight: CompilerInsight {} }, mut commands)
+        assert s.active_line == 1 && s.language.pending.is_some()
+        let .Some(query) = s.language.pending else { assert false; return }
+        let fallback = compiler_lookup(s.root, [], query.hit)
+        assert fallback.signature.is_empty() && fallback.location.is_none()
+        compiler_accept(mut s, CompilerAnswer { ticket: s.language.ticket, insight: move fallback }, mut commands)
+        assert s.active_line == 0 && s.fields[0].selection.anchor == 3
+        s.active_line = 1
+        s.fields[1].select(15, 15)
+        language_update(mut s, .Request("Go to Definition"), mut commands)
+        let _ = change_span(mut s, 1, 0, 1, 0, "// ")
+        assert s.doc.dirty
+        compiler_accept(mut s, CompilerAnswer { ticket: s.language.ticket, insight: CompilerInsight {} }, mut commands)
+        assert s.active_line == 1 && s.fields[1].selection.caret == 3
+    }
+}
+
+test "Serum compiler insight discards a delayed response after rapid tab switches and a draft edit" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("/project")?
+        std.sys.Fs.write_atomic("/project/a.blood", "fn alpha() {}\nfn call() { alpha() }")?
+        std.sys.Fs.write_atomic("/project/b.blood", "fn beta() {}")?
+        let s = Editor { root: "/project", folder: "/project", doc: serum.document("", "") }
+        let commands = ui.Cmds.new<Action>()
+        let requests = std.sync.Channel.new<CompilerQuery>(1)
+        defer std.sync.Channel.release(move requests)
+        let answers = std.sync.Channel.new<CompilerAnswer>(2)
+        defer std.sync.Channel.release(move answers)
+        open_editor_path(mut s, "/project/a.blood")
+        s.language.compiler = true
+        s.active_line = 1
+        s.fields[1].select(13, 13)
+        language_update(mut s, .Request("Go to Definition"), mut commands)
+        compiler_tick(mut s, requests, answers, mut commands)
+        let assert .Ok(job) = requests.try_recv()
+        assert job.hit.name == "alpha" && job.docs.len() == 1
+        open_editor_path(mut s, "/project/b.blood")
+        let _ = change_span(mut s, 0, 0, 0, 0, "// unsaved\n")
+        open_editor_path(mut s, "/project/a.blood")
+        language_refresh(mut s, false)
+        s.active_line = 1
+        s.fields[1].select(13, 13)
+        language_update(mut s, .Request("Show Symbol Info"), mut commands)
+        assert answers.try_send(CompilerAnswer { ticket: job.ticket, insight: CompilerInsight { signature: "obsolete" } }).is_ok()
+        compiler_tick(mut s, requests, answers, mut commands)
+        let assert .Ok(next) = requests.try_recv()
+        assert next.ticket != job.ticket && next.docs.len() == 2
+        assert next.docs[0].text.starts_with("// unsaved") && !std.sys.Fs.read_text("/project/b.blood")?.contains("unsaved")
+        assert s.active_line == 1 && s.language.pending.is_some()
+        let current = CompilerAnswer { ticket: next.ticket, insight: CompilerInsight { signature: "fn project.alpha()" } }
+        assert answers.try_send(move current).is_ok()
+        compiler_tick(mut s, requests, answers, mut commands)
+        assert s.language.rows.len() == 1 && s.language.rows[0].signature == "fn project.alpha()"
+    }
+}
+
+test "Serum compiler insight skips oversized document snapshots before copying them" {
+    let s = source_fixture("/project/code.blood", "fn code() {}")
+    let index = serum.WorkspaceIndex {}
+    serum.language_replace_draft(mut index, s.doc)
+    let job = CompilerQuery { root: s.root.clone(), hit: index.hits[0].clone(), ticket: 1 }
+    let budget: u64 = 4
+    assert !compiler_snapshot(mut job, s.doc, mut budget) && job.docs.is_empty()
+}
+
+test "Serum compiler insight accepts only matching indexed tokens and well-framed messages" {
+    provide { std.sys.MemFs } {
+        let s = source_fixture("/project/has space.blood", "fn host() {}")
+        language_refresh(mut s, false)
+        let pos = CompilerPosition { line: 0, character: 3 }
+        let to = CompilerPosition { line: 0, character: 7 }
+        let loc = CompilerLocation { uri: compiler_uri(s.doc.path), range: CompilerRange { start: pos, end: to } }
+        assert loc.uri.contains("has%20space.blood")
+        assert compiler_target(s, loc, "host").is_some()
+        assert compiler_target(s, loc, "else").is_none()
+        assert compiler_target(s, CompilerLocation { uri: "file:///private/file.blood", ..loc }, "host").is_none()
+        for broken in ["Content-Length: 400\r\n\r\n{}", "Content-Length: x\r\n\r\n{}", "Content-Length: 1\r\n\r\n🌳"] {
+            let info = compiler_decode(broken)
+            assert info.signature.is_empty() && info.location.is_none()
+        }
+    }
+}

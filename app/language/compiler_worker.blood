@@ -1,0 +1,120 @@
+namespace serumapp
+
+priv struct CompilerQuery {
+    ticket: u64
+    root: str
+    hit: serum.LanguageHit
+    docs: Vec<CompilerBuffer> = []
+}
+
+priv struct CompilerAnswer { ticket: u64, insight: CompilerInsight }
+
+// One worker, one pending job. Never queue a document snapshot per pointer move.
+priv fn compiler_worker(requests: std.sync.Channel<CompilerQuery>, replies: std.sync.Channel<CompilerAnswer>)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    while !requests.is_closed() && !replies.is_closed() {
+        let .Ok(query) = try requests.recv() else { return }
+        let insight = compiler_lookup(query.root, query.docs, query.hit)
+        if replies.try_send(CompilerAnswer { ticket: query.ticket, insight: move insight }).is_err() { return }
+    }
+}
+
+priv struct CompilerFocus {
+    hit: serum.LanguageHit
+    hover: bool
+    delay: u64 = 0
+    sent: bool = false
+}
+
+priv fn compiler_target(s: Editor, location: CompilerLocation, name: str) -> Option<serum.LanguageHit> {
+    let pos = location.range.start
+    let end = location.range.end
+    if pos.line != end.line || end.character < pos.character || end.character-pos.character != name.len() { return .None }
+    // Whitelist known project documents. Never turn an arbitrary compiler URI
+    // into a filesystem path, even for dependency definitions.
+    for hit in s.language.index.hits {
+        if hit.line == pos.line && hit.column == pos.character && hit.name == name && compiler_uri(hit.path) == location.uri {
+            let target = hit.clone()
+            if target.signature.is_empty() { target.signature = "${target.name}  ·  ${std.path.relative(s.root, target.path)}:${target.line+1}" }
+            return .Some(move target)
+        }
+    }
+    .None
+}
+
+priv fn compiler_accept(mut s: Editor, answer: CompilerAnswer, mut cmds: ui.Cmds<Action>) needs { std.sys.Fs } {
+    let .Some(focus) = s.language.pending else { return }
+    if answer.ticket != s.language.ticket { return }
+    let query = focus.clone()
+    s.language.pending = .None
+    if !language_enabled(s) || s.root != s.language.root || s.doc.path != query.hit.path ||
+        s.source_epoch != s.language.epoch || s.merge.generation != s.language.version { return }
+    let info = answer.insight
+    let resolved: Option<serum.LanguageHit> = if info.location is .Some(loc) { compiler_target(s, loc, query.hit.name) } else { .None }
+    if query.hover {
+        if !s.language.mode.is_empty() { return }
+        if !info.signature.is_empty() { s.language.hint = info.signature.clone() }
+        else if resolved is .Some(hit) { s.language.hint = hit.signature.clone() }
+        return
+    }
+    if s.active_line != query.hit.line || s.fields[s.active_line].selection.caret != s.language.caret {
+        language_clear(mut s.language)
+        return
+    }
+    // Replace the lexical list atomically. Clicks from a previous view cannot
+    // pick a different target after the compiler narrows the candidates.
+    s.language.generation += 1
+    if resolved is .Some(hit) { s.language.rows = [hit.clone()] }
+    if s.language.mode == "Symbol info" && !info.signature.is_empty() {
+        let row = if resolved is .Some(hit) { hit.clone() } else { query.hit.clone() }
+        row.signature = info.signature.clone()
+        s.language.rows = [move row]
+    }
+    if s.language.mode == "Definitions" && s.language.rows.len() == 1 {
+        let hit = s.language.rows[0].clone()
+        language_open_hit(mut s, hit, mut cmds)
+    }
+}
+
+// Budget the draft before materializing it. The undo baseline and per-line
+// metadata are never copied to the worker.
+priv fn compiler_snapshot(mut job: CompilerQuery, doc: serum.Document, mut remaining: u64) -> bool {
+    if doc.lines.len() > remaining || job.docs.len() >= 32 { return false }
+    for line in doc.lines {
+        if line.len()+2 > remaining { return false }
+        remaining -= line.len()+2
+    }
+    job.docs.push(CompilerBuffer { path: doc.path.clone(), text: serum.document_text(doc) })
+    true
+}
+
+priv fn compiler_tick(mut s: Editor, requests: std.sync.Channel<CompilerQuery>, replies: std.sync.Channel<CompilerAnswer>,
+    mut cmds: ui.Cmds<Action>) needs { std.sys.Fs } {
+    while replies.try_recv() is .Ok(answer) { compiler_accept(mut s, answer, mut cmds) }
+    let .Some(query) = s.language.pending else { return }
+    if query.sent { return }
+    if query.delay > 0 {
+        s.language.pending = .Some(CompilerFocus { delay: query.delay-1, ..query.clone() })
+        return
+    }
+    let job = CompilerQuery { ticket: s.language.ticket, root: s.root.clone(), hit: query.hit.clone() }
+    let remaining = COMPILER_INPUT_LIMIT
+    let available = false
+    if language_enabled(s) && s.doc.path == query.hit.path && s.doc.path.ends_with(".blood") &&
+        s.root == s.language.root && s.source_epoch == s.language.epoch && s.merge.generation == s.language.version {
+        for path in s.tabs.order {
+            if path != s.doc.path && path.ends_with(".blood") && s.tabs.parked.get_view(path) is .Some(tab) && tab.doc.dirty {
+                if !compiler_snapshot(mut job, tab.doc, mut remaining) { remaining = 0; break }
+            }
+        }
+        available = compiler_snapshot(mut job, s.doc, mut remaining)
+    }
+    if !available {
+        let fallback = CompilerAnswer { ticket: job.ticket, insight: CompilerInsight {} }
+        compiler_accept(mut s, fallback, mut cmds)
+        return
+    }
+    if requests.try_send(move job).is_ok() {
+        s.language.pending = .Some(CompilerFocus { sent: true, ..query.clone() })
+    }
+}
