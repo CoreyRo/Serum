@@ -5,8 +5,8 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 fi
 compiler=$(command -v blood)
 version=$("$compiler" --version)
-if [[ ! $version =~ ^blood[[:space:]]0\.0\.28([[:space:]]|$) ]]; then
-    echo "Expected Blood 0.0.28, found $version." >&2
+if [[ ! $version =~ ^blood[[:space:]]0\.0\.29([[:space:]]|$) ]]; then
+    echo "Expected Blood 0.0.29, found $version." >&2
     exit 1
 fi
 echo "$version"

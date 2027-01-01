@@ -1,28 +1,24 @@
 ---
 name: aorta
-description: Work on Serum Blood packages using the local Aorta 0.3.0 host and the pinned Blood 0.0.28 compiler.
+description: Work on Serum Blood packages using the local Aorta 0.3.1 host and the pinned Blood 0.0.29 compiler.
 ---
 
 # Local Blood workflow
 
 ## Set up the tools
 
-Install the complete Windows x64 [Blood 0.0.28 distribution](https://github.com/anomalyco/blood/releases/tag/v0.0.28). Add its compiler directory to PATH or set `BLOOD_BIN` to the absolute path of that version's `blood.exe`.
+Install the complete Windows x64 [Blood 0.0.29 distribution](https://github.com/anomalyco/blood/releases/tag/v0.0.29). Add its compiler directory to PATH or set `BLOOD_BIN` to the absolute path of that version's `blood.exe`.
 
-For Aorta, use a verified user installation or portable binary. To install in an empty download directory with PowerShell 7, run the following commands. The ZIP and manifest come from the same pinned release. The installer only needs the current Windows account. [Aorta installation guide](https://github.com/CoreyRo/Aorta/blob/v0.3.0/docs/INSTALL.md)
+Use Aorta 0.3.1 with Blood 0.0.29. To build it from a trusted [Aorta checkout](https://github.com/CoreyRo/Aorta/tree/d2835f458206a149736f25e53ab029f45467d9fb), open PowerShell 7 in an x64 Visual Studio developer shell with Blood and LLVM on PATH. Run the following commands at the Aorta root, then return to Serum in the same shell.
 
 ~~~powershell
-gh release download v0.3.0 --repo CoreyRo/Aorta --pattern Aorta-windows-x64.zip --pattern SHA256SUMS.txt
-if ($LASTEXITCODE) { throw 'Aorta download failed.' }
-$archive = 'Aorta-windows-x64.zip'
-$hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-if ((Get-Content -LiteralPath SHA256SUMS.txt) -notcontains "$hash  $archive") { throw 'Aorta checksum mismatch.' }
-if (Test-Path -LiteralPath Aorta) { throw 'Use an empty download directory.' }
-Expand-Archive -LiteralPath $archive -DestinationPath .
-./Aorta/Install-User.ps1 -AddToPath
+$env:BLOOD_BIN = (Get-Command blood.exe -CommandType Application).Source
+$env:BLOOD_CC = (Get-Command clang.exe -CommandType Application).Source
+./Build.ps1
+$env:PATH = "$(Resolve-Path ./bin);$env:PATH"
 ~~~
 
-Open PowerShell 7 at the Serum repository root. For a portable installation elsewhere, add its verified executable directory to PATH first. Local AppData may be redirected by a sandbox, so discovery also checks standard user profile locations.
+At the Serum repository root, verify the selected executables. Discovery checks the checkout and user installations before PATH. If an older user installation takes precedence, put the verified 0.3.1 executable in `.agents/skills/aorta/aorta.exe` for this checkout.
 
 ~~~powershell
 $env:AORTA_NO_UPDATE_CHECK = '1'
@@ -38,11 +34,11 @@ $candidates = @(
     (Get-Command aorta.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
 )
 $H = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
-if (!$H) { throw 'Install Aorta 0.3.0 or add the verified executable directory to PATH.' }
+if (!$H) { throw 'Install Aorta 0.3.1 or add the verified executable directory to PATH.' }
 $H = (Resolve-Path -LiteralPath $H).Path
 $d = & $H doctor | ConvertFrom-Json -ErrorAction Stop
-if ($LASTEXITCODE -ne 0 -or $d.ok -isnot [bool] -or !$d.ok -or $d.aorta -cne '0.3.0' -or $d.version -cnotmatch '^blood 0\.0\.28(?:\s|$)') {
-    throw 'Expected Aorta 0.3.0 with Blood 0.0.28.'
+if ($LASTEXITCODE -ne 0 -or $d.ok -isnot [bool] -or !$d.ok -or $d.aorta -cne '0.3.1' -or $d.version -cnotmatch '^blood 0\.0\.29(?:\s|$)') {
+    throw 'Expected Aorta 0.3.1 with Blood 0.0.29.'
 }
 $Blood = (Resolve-Path -LiteralPath $d.executable).Path
 $env:BLOOD_BIN = $Blood

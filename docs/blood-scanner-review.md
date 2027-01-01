@@ -18,7 +18,7 @@ The source snapshot contained every tracked file present on disk and all nonigno
 
 ## Run the gate
 
-Both launchers use Blood Scanner 0.16.1 with its default profile. They block high or critical findings, missing required coverage and scanner errors. The checks use no source suppressions or score baselines. The [catalog pin](https://github.com/hashgraph-online/awesome-blood/blob/main/.github/actions/blood-scanner/scanner-release.json) records the release and asset checksums.
+Both launchers use [Blood Scanner 0.19.0](https://github.com/hashgraph-online/blood-scanner/releases/tag/v0.19.0) with the default profile. They block high or critical findings, missing required coverage and scanner errors. The [hosted workflow](../.github/workflows/blood-scan.yml) also requires a score of at least 90 and enables the signed known-problems feed for informational matches.
 
 **Linux x86-64.** Set `BLOOD_SCANNER_BIN` to the absolute path of the verified local Linux executable for an offline run. Without that setting, the script looks on PATH and can download the pinned public release if needed. It checks the executable’s SHA-256 before running it.
 
@@ -26,7 +26,7 @@ Both launchers use Blood Scanner 0.16.1 with its default profile. They block hig
 bash scripts/scan-blood.sh --test-gate .
 ```
 
-**Windows x64.** Use PowerShell 7.3 or later. Set `BLOOD_SCANNER_WINDOWS_BIN` to the absolute path of the verified native build or install `blood-scanner.exe` on PATH. The launcher checks a private copy against the reference digest. For a separately verified build of the same [pinned source](https://github.com/hashgraph-online/blood-scanner/tree/v0.16.1), provision its reviewed SHA-256 in `BLOOD_SCANNER_WINDOWS_SHA256` before the job starts.
+**Windows x64.** Use PowerShell 7.3 or later. Set `BLOOD_SCANNER_WINDOWS_BIN` to the absolute path of the verified native build or install `blood-scanner.exe` on PATH. The launcher checks a private copy against the reference digest. For a separately verified build of the same [pinned source](https://github.com/hashgraph-online/blood-scanner/tree/v0.19.0), provision its reviewed SHA-256 in `BLOOD_SCANNER_WINDOWS_SHA256` before the job starts.
 
 ```powershell
 ./scripts/scan-blood.ps1 -Project .

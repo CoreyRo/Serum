@@ -2,7 +2,7 @@
 # Exercise the real gate and pinned scanner using disposable project directories.
 set -euo pipefail
 umask 077
-: "${BLOOD_SCANNER_BIN:?Set an absolute path to the locally provisioned v0.16.1 scanner.}"
+: "${BLOOD_SCANNER_BIN:?Set an absolute path to the locally provisioned v0.19.0 scanner.}"
 gate="$(cd -- "$(dirname -- "$0")" && pwd -P)/scan-blood.sh"
 fixtures=$(mktemp -d)
 trap 'rm -rf -- "$fixtures"' EXIT
@@ -17,9 +17,17 @@ expect() {
     printf 'PASS %s (exit %s)\n' "$label" "$status"
 }
 
+fixture_metadata() {
+    printf '.blood/\n' > "$1/.gitignore"
+    printf 'Temporary scanner gate fixture.\n' > "$1/README.md"
+    printf 'Report scanner test failures to the project maintainers.\n' > "$1/SECURITY.md"
+    cp -- "$(dirname -- "$gate")/../LICENSE" "$1/LICENSE"
+}
+
 mkdir -p "$fixtures/good" "$fixtures/high/.github/workflows" "$fixtures/incomplete" "$fixtures/empty"
-printf 'Package { name: "fixture", version: "1.0.0", entry: "fixture.main" }\n' > "$fixtures/good/package.blood"
+printf 'Package { name: "fixture", version: "1.0.0", toolchain: "0.0.29", entry: "fixture.main" }\n' > "$fixtures/good/package.blood"
 printf 'namespace fixture\npub fn main() -> u8 { 0 }\n' > "$fixtures/good/main.blood"
+for folder in good high incomplete; do fixture_metadata "$fixtures/$folder"; done
 cp -- "$fixtures/good/"{package.blood,main.blood} "$fixtures/high/"
 # The fixture declares broad permissions. It has no jobs and is never submitted to Actions.
 printf 'name: private-fixture-marker\non: [push]\npermissions: write-all\njobs: {}\n' > "$fixtures/high/.github/workflows/fixture.yml"
@@ -32,11 +40,12 @@ expect 1 'high severity' "$fixtures/high"
 expect 3 'required source unavailable' "$fixtures/incomplete"
 # Verify the workspace root covers the library as well as the runnable application.
 mkdir -p "$fixtures/workspace/"{app,core}
-printf 'Workspace { members: ["app", "core"] }\n' > "$fixtures/workspace/workspace.blood"
+printf 'Workspace { toolchain: "0.0.29", members: ["app", "core"] }\n' > "$fixtures/workspace/workspace.blood"
 for member in app core; do
     printf 'Package { name: "%s", version: "1.0.0" }\n' "$member" > "$fixtures/workspace/$member/package.blood"
     printf 'namespace %s\npub fn main() -> u8 { 0 }\n' "$member" > "$fixtures/workspace/$member/main.blood"
 done
+fixture_metadata "$fixtures/workspace"
 expect 0 'complete workspace' "$fixtures/workspace"
 printf '\377\000' > "$fixtures/workspace/core/main.blood"
 expect 3 'required library source unavailable' "$fixtures/workspace"

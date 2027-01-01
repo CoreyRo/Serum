@@ -1224,16 +1224,26 @@ test "Windows ConPTY spawns cmd.exe, exchanges I/O, resizes, reports exit code, 
             assert p.wait_handle().as_windows_handle() is .Some(_)
             assert p.process_id().raw() > 0u32
             assert !p.is_eof()
-            p.resize(WinSize { rows: 30u16, cols: 100u16 })?
             // Split assignment and expansion so the expected marker never appears in echoed input.
             p.write_all(b"set \"M=ok\"\r\necho conpty-roundtrip-%M%\r\n")?
             let buf: std.bytes.Bytes = std.bytes.Bytes.new()
-            let out: str = read_until_contains(mut p, mut buf, "conpty-roundtrip-ok", std.time.seconds(5i64))?
-            assert out.contains("conpty-roundtrip-ok")
+            let out: str = try {
+                read_until_contains(mut p, mut buf, "conpty-roundtrip-ok", std.time.seconds(5i64))?
+            } catch {
+                std.sys.IoError { kind: .TimedOut, .. } => std.text.from_utf8_lossy(buf.view_of()),
+                _ => ?
+            }
+            std.test.assert_msg(out.contains("conpty-roundtrip-ok"), "ConPTY initial round trip: $out")
+            p.resize(WinSize { rows: 30u16, cols: 100u16 })?
             // Observe resized rows x cols from the child in a locale-independent, non-echoed format.
             p.write_all(b"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive -Command \"$s=$Host.UI.RawUI.WindowSize; 'SZ=' + $s.Height + 'x' + $s.Width\"\r\n")?
-            let sz_out: str = read_until_contains(mut p, mut buf, "SZ=30x100", std.time.seconds(15i64))?
-            assert sz_out.contains("SZ=30x100")
+            let sz_out: str = try {
+                read_until_contains(mut p, mut buf, "SZ=30x100", std.time.seconds(15i64))?
+            } catch {
+                std.sys.IoError { kind: .TimedOut, .. } => std.text.from_utf8_lossy(buf.view_of()),
+                _ => ?
+            }
+            std.test.assert_msg(sz_out.contains("SZ=30x100"), "ConPTY resize observation: $sz_out")
             p.write_all(b"exit 7\r\n")?
             let deadline: u64 = std.perf.now_ns() + 5_000_000_000u64
             while !p.is_eof() {
