@@ -54,6 +54,12 @@ Choose a file in the browser. Press **Enter** to split a line or **Backspace** a
 
 Each file can contain `UTF-8` text up to 1 MiB and 30,000 lines. Files can mix LF and CRLF. New line breaks inherit the nearby line ending.
 
+### Inspect Blood symbols
+
+Open a folder containing `workspace.blood` or `package.blood`. Hover over an identifier or choose **Go → Show Symbol Info** to see its signature. **F12** follows the definition, including a local binding that shadows another name.
+
+Serum looks for Blood 0.0.30 through `BLOOD_BIN` or `PATH` outside the project. It uses the compiler’s built-in `blood lsp --stdio` locally and offline. The active Blood buffer and other unsaved Blood tabs go to the compiler through a pipe. Serum leaves your drafts unsaved. If the compiler is missing, takes longer than 3.5 seconds, or the request exceeds 32 documents or 1 MiB, Serum uses its local name index.
+
 To resolve a Git conflict, open **Source Control** and select a file under **Merge Changes**. In the editor, choose **Current**, **Incoming** or **Both** at a conflict, or choose **Resolve in Merge Editor** to compare the two sides and edit **Result**. Once all conflicts are resolved, **Accept Merge** returns the result to your unsaved draft. Review it, press **Ctrl+S** to save, then stage the file separately with Git.
 
 ![Serum’s Merge Editor showing the incoming and current versions of a Git conflict side by side, with the editable result below](docs/screenshots/serum-merge.png)

@@ -1,0 +1,114 @@
+namespace serumapp
+
+// The compiler and the workspace index both use UTF-8 byte columns.
+@derive(std.Json, Copy)
+priv struct CompilerPosition { line: u64, character: u64 }
+@derive(std.Json, Copy)
+priv struct CompilerRange { start: CompilerPosition, end: CompilerPosition }
+@derive(std.Json)
+priv struct CompilerLocation { uri: str, range: CompilerRange }
+@derive(std.Json)
+priv struct CompilerContents { value: str }
+@derive(std.Json)
+priv struct CompilerHover { contents: CompilerContents }
+@derive(std.Json)
+priv struct CompilerHoverReply { id: u64, result: CompilerHover }
+@derive(std.Json)
+priv struct CompilerDefinitionReply { id: u64, result: CompilerLocation }
+
+priv struct CompilerInsight {
+    signature: str = ""
+    location: Option<CompilerLocation> = .None
+}
+
+priv const COMPILER_INPUT_LIMIT: u64 = 1048576
+priv struct CompilerBuffer { path: str, text: str }
+
+priv fn compiler_uri(path: str) -> str {
+    let prefix = if path.starts_with("/") { "file://" } else { "file:///" }
+    "$prefix${std.enc.percent_encode(path, .Path)}"
+}
+
+priv fn compiler_frame(move json: str) -> str { "Content-Length: ${json.len()}\r\n\r\n$json" }
+
+priv fn compiler_messages(root: str, docs: [CompilerBuffer], hit: serum.LanguageHit) -> str {
+    let folder = std.json.encode(compiler_uri(root))
+    let frames = compiler_frame("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"rootUri\":$folder,\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\"]}}}}")
+    frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}"))
+    for doc in docs {
+        let file = std.json.encode(compiler_uri(doc.path))
+        if doc.text.len() > COMPILER_INPUT_LIMIT - frames.len() { return "" }
+        let text = std.json.encode(doc.text)
+        if text.len() + file.len() + 256 > COMPILER_INPUT_LIMIT - frames.len() { return "" }
+        frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":$file,\"languageId\":\"blood\",\"version\":1,\"text\":$text}}}"))
+    }
+    let uri = std.json.encode(compiler_uri(hit.path))
+    let pos = std.json.encode(CompilerPosition { line: hit.line, character: hit.column })
+    let params = "{\"textDocument\":{\"uri\":$uri},\"position\":$pos}"
+    frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/hover\",\"params\":$params}"))
+    frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/definition\",\"params\":$params}"))
+    frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"shutdown\",\"params\":null}"))
+    frames.push(compiler_frame("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"))
+    frames
+}
+
+priv fn compiler_signature(markdown: str) -> str {
+    let start: u64 = if markdown.starts_with("```blood\n") { 9 } else { 0 }
+    let end = markdown.floor_char_boundary(std.num.min(markdown.len(), start + 512))
+    let line = markdown.find_from("\n", start) ?? end
+    markdown[start..std.num.min(line, end)].trim().clone()
+}
+
+priv fn compiler_decode(output: str) -> CompilerInsight {
+    if output.len() > 4194304 { return CompilerInsight {} }
+    let info = CompilerInsight {}
+    let cursor: u64 = 0
+    while cursor < output.len() {
+        let .Ok(header) = try output.find_from("\r\n\r\n", cursor) else { return CompilerInsight {} }
+        if header < cursor+16 || header-cursor > 128 || !output[cursor..header].starts_with("Content-Length: ") { return CompilerInsight {} }
+        let length = std.num.parse_u64(output[cursor+16..header]) ?? return CompilerInsight {}
+        cursor = header+4
+        if length > output.len()-cursor || output.floor_char_boundary(cursor+length) != cursor+length { return CompilerInsight {} }
+        let body = output[cursor..cursor+length]
+        cursor += length
+        if (try std.json.decode<CompilerHoverReply>(body)) is .Ok(hover) && hover.id == 2 {
+            info.signature = compiler_signature(hover.result.contents.value)
+        }
+        if (try std.json.decode<CompilerDefinitionReply>(body)) is .Ok(target) && target.id == 3 {
+            info.location = .Some(target.result.clone())
+        }
+    }
+    info
+}
+
+priv fn compiler_environment(temp: str) -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = ["TEMP=$temp", "TMP=$temp", "TMPDIR=$temp", "BLOOD_OFFLINE=1", "BLOOD_TOOLCHAIN=local", "BLOOD_TOOLCHAIN_AUTO=0"]
+    for key in ["SystemRoot", "HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_CACHE_HOME", "BLOOD_HOME", "BLOOD_CACHE_DIR", "BLOOD_PKG_CACHE", "BLOOD_STD_STORE"] {
+        if std.sys.Env.var_non_empty(key) is .Some(value) { env.push("$key=$value") }
+    }
+    env
+}
+
+priv fn compiler_lookup(root: str, docs: [CompilerBuffer], hit: serum.LanguageHit) -> CompilerInsight
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if !serum.project_allowed(root, root, true) || !run_manifest(root) { return CompilerInsight {} }
+    let binary = run_compiler_path(root)
+    if binary.is_empty() { return CompilerInsight {} }
+    for doc in docs {
+        if !doc.path.ends_with(".blood") || !serum.project_allowed(root, doc.path, false) { return CompilerInsight {} }
+    }
+    let frames = compiler_messages(root, docs, hit)
+    if frames.is_empty() || frames.len() > COMPILER_INPUT_LIMIT { return CompilerInsight {} }
+    let .Ok(temp) = try std.r#test.TempDir.with_prefix("serum-lsp") else { return CompilerInsight {} }
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let cmd = std.sys.command(binary)
+    cmd.args = ["lsp", "--stdio"]
+    cmd.cwd = root.clone()
+    cmd.env = .Some(compiler_environment(temp.path()))
+    cmd.timeout_ns = 3500000000
+    let .Ok(child) = try std.sys.spawn_stdin(cmd) else { return CompilerInsight {} }
+    if (try child.write_all(frames)).is_err() { child.abort(); return CompilerInsight {} }
+    let .Ok(reply) = try child.close() else { return CompilerInsight {} }
+    if reply.timed_out || reply.status != (std.sys.Exit.Code { code: 0 }) { return CompilerInsight {} }
+    compiler_decode(reply.stdout)
+}

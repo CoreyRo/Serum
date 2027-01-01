@@ -7,6 +7,10 @@ priv struct LanguageState {
     mode: str = "", rows: Vec<serum.LanguageHit> = [], issues: Vec<serum.BloodDiagnostic> = []
     generation: u64 = 0, page: u64 = 0, line: u64 = 0, caret: u64 = 0, prefix: str = ""
     hint: str = ""
+    compiler: bool = false
+    ticket: u64 = 0
+    pending: Option<CompilerFocus> = .None
+    hovered: Option<serum.LanguageHit> = .None
 }
 
 priv fn language_enabled(s: Editor) -> bool {
@@ -18,6 +22,8 @@ priv fn language_clear(mut lang: LanguageState) {
     lang.rows.clear()
     lang.issues.clear()
     lang.hint = ""
+    lang.pending = .None
+    lang.hovered = .None
     lang.page = 0
     lang.generation += 1
 }
@@ -92,6 +98,11 @@ priv fn language_request(mut s: Editor, name: str) needs { std.sys.Fs } {
     } else {
         s.language.mode = if name == "Show Symbol Info" { "Symbol info" } else { "Definitions" }
         s.language.rows = serum.language_definitions(s.language.index, word)
+        if s.language.compiler {
+            s.language.ticket += 1
+            s.language.caret = field.selection.caret
+            s.language.pending = .Some(CompilerFocus { hit: hit.clone(), hover: false })
+        }
     }
 }
 
@@ -141,7 +152,7 @@ priv fn language_update(mut s: Editor, move action: LanguageAction, mut cmds: ui
     if !language_enabled(s) { return }
     if action is .Request(name) {
         language_request(mut s, name)
-        if name == "Go to Definition" && s.language.rows.len() == 1 {
+        if name == "Go to Definition" && s.language.pending.is_none() && s.language.rows.len() == 1 {
             let hit = s.language.rows[0].clone()
             language_open_hit(mut s, hit, mut cmds)
         }
@@ -159,6 +170,7 @@ priv fn language_update(mut s: Editor, move action: LanguageAction, mut cmds: ui
         }
         .Pick(g, i) => {
             if g != s.language.generation { return }
+            if s.language.pending.is_some() { return }
             if s.language.mode == "Diagnostics" {
                 if i >= s.language.issues.len() { return }
                 let issue = s.language.issues[i]
