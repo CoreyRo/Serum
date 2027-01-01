@@ -123,7 +123,7 @@ priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_wi
                 let size = settings_match(panel, "Text Editor", "typography font size px")
                 let height_row = settings_match(panel, "Text Editor", "typography line height spacing px")
                 let gutter = settings_match(panel, "Text Editor", "editing behavior gutter line numbers")
-                let theme = settings_match(panel, "Themes", "appearance colors follow Sinus ${pa.name} ${pa.author}")
+                let theme = settings_theme_match(panel, pa)
                 let reset = settings_match(panel, "General", "reset defaults restore user preferences")
                 let keys = settings_match(panel, "Keyboard", "keyboard shortcuts save ctrl s split enter backspace join")
                 let editor = families || size || height_row || gutter
