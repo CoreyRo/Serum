@@ -4,6 +4,7 @@ namespace serumapp
 priv enum Window { Main }
 
 priv enum Action {
+    Language(LanguageAction)
     Open(str), Save, Close, Discard(str), ReviewNext(str), Cancel
     Merge(MergeAction), Scm(ScmAction)
     Theme(ThemeAction), Settings(SettingsAction), ToggleExplorer
@@ -13,6 +14,7 @@ priv enum Action {
 }
 
 priv struct Editor {
+    language: LanguageState = LanguageState {}
     themes: SerumThemes = SerumThemes {}
     theme_open: bool = false
     theme_page: u64 = 0
@@ -95,6 +97,7 @@ priv fn update(mut s: Editor, move action: Action, mut cmds: ui.Cmds<Action>) ne
     let next = s.fields.len()
     let scope = ui.Id.none()
     match move action {
+        .Language(change) => language_update(mut s, move change, mut cmds)
         .Merge(change) => merge_update(mut s, move change)
         .Scm(_) => return
         .Theme(change) => theme_action(mut s, move change)
@@ -151,6 +154,10 @@ priv fn update(mut s: Editor, move action: Action, mut cmds: ui.Cmds<Action>) ne
                 if s.merge.open { merge_record(mut s.merge.history, before, serum.document_text(s.doc)) }
                 merge_scan_rows(mut s, i, i)
                 s.status = ""
+                if language_enabled(s) {
+                    language_refresh(mut s, false)
+                    if s.language.mode.is_empty() && (change.operation is .Type || change.operation is .Commit) { language_suggest(mut s, false) }
+                }
             }
         }
         .Split(i, parent) => {

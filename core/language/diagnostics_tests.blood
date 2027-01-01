@@ -1,0 +1,30 @@
+namespace serum
+
+test "Blood live diagnostics locate UTF-8 ranges and repair mismatched closes" {
+    let source = "fn f() {\r\n  log(\"é\"]\r\n}"
+    let items = blood_diagnostics(source)
+    assert items.len() == 1
+    let item = items[0]
+    assert item.line == 1 && item.column == 10 && item.end_column == 11
+    assert item.replacement == ")" && !item.fix_title.is_empty()
+    let doc = document("main.blood", source)
+    assert edit_document(mut doc, item.line, item.column, item.line, item.end_column, item.replacement).is_some()
+    assert blood_diagnostics(document_text(doc)).is_empty()
+}
+
+test "Blood live diagnostics skip strings interpolation and comments" {
+    let src = "pub fn f() {\n let raw = r#\"[\n\" } ]\"#\n let s = \"$${g(\"]\")}\"\n // ) ]\n}"
+    assert blood_diagnostics(src).is_empty()
+    assert blood_diagnostics("let s = \"\"\"\n    text \"\"\" ]\n    \"\"\"").is_empty()
+}
+
+test "Blood live diagnostics offer bounded EOF and removal fixes" {
+    let missing = blood_diagnostics("fn f() {\n  call([ // comment")
+    assert missing.len() == 1 && missing[0].column == missing[0].end_column
+    assert missing[0].replacement == "\n])}"
+    let extra = blood_diagnostics(")")
+    assert extra.len() == 1 && extra[0].replacement.is_empty()
+    let many = ""
+    for _ in 0..100 { many.push(")") }
+    assert blood_diagnostics(many).len() == 64
+}

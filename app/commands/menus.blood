@@ -19,7 +19,7 @@ priv fn menu_rows(name: str) -> Vec<str> {
         "Edit" => ["Undo", "Redo", "-", "Cut", "Copy", "Paste", "-", "Duplicate Line"]
         "Selection" => ["Select Line", "Collapse Selection"]
         "View" => ["Command Palette…", "Explorer", "Terminal Panel", "-", "Themes", "Toggle Full Screen"]
-        "Go" => ["Open File…", "-", "First Line", "Last Line"]
+        "Go" => ["Open File…", "-", "First Line", "Last Line", "-", "Go to Definition", "Find References", "Show Symbol Info", "Show Suggestions", "Show Diagnostics"]
         "Run" => ["Run Project", "Start Debugging", "Stop Debugging"]
         "Terminal" => ["Terminal Panel", "-", "New Terminal", "Clear Terminal", "Stop Terminal", "Split Terminal"]
         "Help" => ["Keyboard Shortcuts", "About Serum"]
@@ -32,6 +32,7 @@ priv fn menu_rows(name: str) -> Vec<str> {
 priv fn menu_keycap(label: str) -> str {
     match label {
         "New File" => "Ctrl+N", "Open Folder…" => "Ctrl+K", "Close Editor" => "Ctrl+W", "Open File…" => "Ctrl+O", "Save" => "Ctrl+S", "Command Palette…" => "Ctrl+Shift+P",
+        "Go to Definition" => "F12", "Find References" => "Shift+F12", "Show Suggestions" => "Ctrl+Space",
         "Settings…" => "Ctrl+,", "Cut" => "Ctrl+X", "Copy" => "Ctrl+C", "Paste" => "Ctrl+V", "Explorer" => "Ctrl+B", "Terminal Panel" => "Ctrl+`", "Undo" => "Ctrl+Z", "Redo" => "Ctrl+Shift+Z", "Preferences" => "›", _ => ""
     }
 }
@@ -39,6 +40,7 @@ priv fn menu_keycap(label: str) -> str {
 priv fn menu_available(s: Editor, label: str) -> bool {
     match label {
         "File" | "Edit" | "Selection" | "View" | "Go" | "Run" | "Terminal" | "Help" => true
+        "Go to Definition" | "Find References" | "Show Symbol Info" | "Show Suggestions" | "Show Diagnostics" => language_enabled(s)
         "Save" => s.doc.dirty && !s.doc.path.is_empty()
         "New Terminal" => !s.terminal.active
         "Stop Terminal" | "Clear Terminal" => s.terminal.active
@@ -110,6 +112,7 @@ priv fn menu_update(mut s: Editor, move a: MenuAction, mut cmds: ui.Cmds<Action>
             match label {
                 "New File" => cmds.send(.File(.New))
                 "Open Folder…" => cmds.send(.File(.Folder))
+                "Go to Definition" | "Find References" | "Show Symbol Info" | "Show Suggestions" | "Show Diagnostics" => cmds.send(.Language(.Request(label.clone())))
                 "Run Project" => cmds.send(.Run(.Review))
                 "Copy" | "Cut" | "Paste" => {
                     let f = s.fields[line]
