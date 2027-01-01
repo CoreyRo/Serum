@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Source builds now use Blood 0.0.29. Windows checks use Aorta 0.3.1.
+- Source builds now use Blood 0.0.30. Windows checks use Aorta 0.3.2.
 
 - Restricted the terminal worker to its pseudo-terminal interface. The editor no longer grants it general access to the C runtime.
 

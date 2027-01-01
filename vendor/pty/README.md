@@ -3,7 +3,7 @@
 Cross-platform pseudo-terminal package (`namespace pty`) for spawning interactive child processes
 behind a structurally linear `Pty` handle.
 
-Serum vendors the [Blood 0.0.29 package](https://github.com/anomalyco/blood/tree/e81cbcb1b714fe58b5f7105029795fb684385674/pkg/pty) under the [Blood MIT license](../../licenses/blood/LICENSE). The local version `0.1.0+serum.1` identifies the Serum changes to the locked `0.1.0` package. The upstream package is byte-identical to the 0.0.28 package and has digest `blake3:f3591d5776612f440566680ff7c0b8040a167819b6704875838a60a6f6ab90dd`.
+Serum vendors the [Blood 0.0.30 package](https://github.com/anomalyco/blood/tree/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/pkg/pty) under the [Blood MIT license](../../licenses/blood/LICENSE). The local version `0.1.0+serum.1` identifies the Serum changes to the locked `0.1.0` package. The upstream package is byte-identical to the 0.0.29 package and has digest `blake3:f3591d5776612f440566680ff7c0b8040a167819b6704875838a60a6f6ab90dd`.
 
 In this copy, the private POSIX functions in `pty.c` handle descriptor I/O and cleanup for `PtySys`. The editor provides only the PTY service for these operations. The Windows ConPTY implementation is unchanged. A PTY can still start processes with the user's permissions.
 

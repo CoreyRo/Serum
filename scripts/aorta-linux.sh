@@ -27,10 +27,10 @@ serum_aorta_compiler() {
 import json, os, re, sys
 d = json.load(sys.stdin)
 compiler = d.get("executable")
-if (d.get("ok") is not True or d.get("aorta") != "0.3.1"
-        or not re.match(r"^blood 0\.0\.29(?:\s|$)", d.get("version", ""))
+if (d.get("ok") is not True or d.get("aorta") != "0.3.2"
+        or not re.match(r"^blood 0\.0\.30(?:\s|$)", d.get("version", ""))
         or not isinstance(compiler, str) or not os.path.isabs(compiler)
         or not os.path.isfile(compiler) or not os.access(compiler, os.X_OK)):
-    sys.exit("Expected Aorta 0.3.1 with an absolute Blood 0.0.29 compiler.")
+    sys.exit("Expected Aorta 0.3.2 with an absolute Blood 0.0.30 compiler.")
 print(compiler)' <<< "$report"
 }
