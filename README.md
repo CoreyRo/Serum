@@ -4,8 +4,6 @@
 
 <div align="center">
 
-**Preview 0.1.0**
-
 <p align="center">
   <a href="https://blood-lang.org/"><img alt="Blood 0.0.30" src="https://img.shields.io/badge/Blood-0.0.30-ff6156?style=flat-square"></a>
   <a href="https://github.com/anomalyco/blood"><img alt="Canonical Blood repository" src="https://img.shields.io/badge/Canonical-anomalyco%2Fblood-dc1f3a"></a>
@@ -22,9 +20,9 @@
 
 Serum is a native code editor for Windows and Linux, written in the [Blood programming language](https://github.com/anomalyco/blood). Open a local file directly from your shell without an AI account. For AI development with coding agents, use Serum IDE inside [Sinus](https://github.com/CoreyRo/Sinus).
 
-> **Serum’s next update will refresh the interface.** The screenshots below show version 0.1.0.
+The screenshots show the standalone editor built from this source tree, using Material Dark+ and a sample Blood project.
 
-![Serum editing observations.blood in the Signal Atlas project, with two open tabs, the project explorer, and a symbol outline](docs/screenshots/serum-editor.png)
+![Serum editing a seven-line Blood file in Signal Atlas, with the status function in the outline and the line-number divider continuing below the file](docs/screenshots/serum-editor.png)
 
 Imagine a parser test that passes on Linux and fails on Windows. You spot a path separator in the test fixture and start typing a fix. In another window, your coding agent saves a different change to the same file.
 
@@ -75,7 +73,7 @@ To resolve a Git conflict, open **Source Control** and select a file under **Mer
 
 Serum follows your Sinus theme by default. At startup it reads theme names, authors and colors from `serum-themes.json`, a separate file that Sinus exports without conversation history. If the export is missing or invalid, Serum uses **Material Dark+**. Choose **Blood** for the same palette with red accents, keywords and properties. **One Dark Pro** is also built in.
 
-Select **Theme** in the toolbar to choose a color scheme for Serum alone. Serum saves your choice in its own `theme.json` in your user profile. To reset it, open **Color theme** and select **Follow Sinus**. Restart Serum to pick up later changes from Sinus.
+Select **Theme** in the toolbar to choose a color scheme for Serum alone. Serum saves your choice in its own `theme.json` in your user profile. To reset it, open **Theme** and select **Follow Sinus**. Restart Serum to pick up later changes from Sinus.
 
 ## Install Serum
 
