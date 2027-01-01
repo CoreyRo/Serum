@@ -162,6 +162,10 @@ priv fn command_accept(mut s: Editor, id: str) -> Option<Action> needs { std.sys
 priv fn command_update(mut s: Editor, move change: CommandAction, mut cmds: ui.Cmds<Action>) -> Option<Action> needs { std.sys.Fs } {
     if s.confirm { return .None }
     if change is .Palette || change is .Files {
+        s.theme_open = false
+        s.run.open = false
+        s.menu = SerumMenu {}
+        s.popup_anchor = .None
         s.commands = CommandState { open: true, files: change is .Files, root: s.root.clone() }
         if s.commands.files { command_files(mut s.commands) } else { s.commands.entries = command_catalog(s) }
         command_filter(mut s.commands)

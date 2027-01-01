@@ -18,7 +18,9 @@ priv struct Editor {
     language: LanguageState = LanguageState {}
     themes: SerumThemes = SerumThemes {}
     theme_open: bool = false
-    theme_page: u64 = 0
+    popup_anchor: Option<ui.Rect> = .None
+    theme_cursor: u64 = 0
+    theme_reveal: bool = false
     active_line: u64 = 0
     show_explorer: bool = true
     merge: MergeState = MergeState {}
@@ -102,7 +104,10 @@ priv fn update(mut s: Editor, move action: Action, mut cmds: ui.Cmds<Action>) ne
         .Language(change) => language_update(mut s, move change, mut cmds)
         .Merge(change) => merge_update(mut s, move change)
         .Scm(_) => return
-        .Theme(change) => theme_action(mut s, move change)
+        .Theme(change) => {
+            theme_action(mut s, move change)
+            if s.theme_open && s.theme_reveal { cmds.focus(theme_list_key().child("choice-${s.theme_cursor}")) }
+        }
         .Tab(change) => editor_tab_action(mut s, move change, mut cmds)
         .Close => request_editor_exit(mut s, mut cmds)
         .Open(path) => {

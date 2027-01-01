@@ -17,7 +17,7 @@ priv fn menu_bar(s: Editor, mut v: ui.View<Action>) {
     let width = v.width()
     if menu_compact(width) {
         let compact = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(if s.menu.top.is_empty() { pa.control } else { pa.selected })),
-            hover_bg: .Some(color(pa.hover)), font: ui.Font.sized(13.0, ui.FACE_REGULAR), radius: 2.0 })
+            hover_bg: .Some(color(pa.hover)), font: ui.Font.sized(13.0, ui.FACE_REGULAR), radius: 6.0 })
         v.button_box("compact", if s.menu.top.is_empty() { "Menus  ▾" } else { "${s.menu.top}  ▾" },
             .Fixed { pt: 112.0 }, .Fixed { pt: 30.0 }, compact, .Menu(.Open("Menus")))
         v.describe_click_label("Application menus")
@@ -26,7 +26,7 @@ priv fn menu_bar(s: Editor, mut v: ui.View<Action>) {
     for name in titles {
         let st = v.style(ui.Style { color: .Some(color(pa.text)),
             bg: .Some(color(if s.menu.top == name { pa.selected } else { pa.surface })),
-            hover_bg: .Some(color(pa.hover)), radius: 2.0, font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+            hover_bg: .Some(color(pa.hover)), radius: 6.0, font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
         v.button_box(name, name, .Fixed { pt: menu_title_width(name) }, .Fixed { pt: 30.0 }, st, .Menu(.Open(name.clone())))
         v.describe_click_label("$name menu")
     }
@@ -43,17 +43,37 @@ priv fn menu_icon(label: str) -> str {
     }
 }
 
-priv fn menu_panel_height(name: str) -> f32 {
-    let h: f32 = 12.0
-    for label in menu_rows(name) { h += if label == "-" { 9.0 } else { 30.0 } }
+priv fn menu_panel_width(s: Editor, name: str, mut v: ui.View<Action>) -> f32 {
+    let label_font = ui.Font.sized(14.0, ui.FACE_REGULAR)
+    let hint_font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let width: f32 = 148.0
+    let theme_width = v.measure_text(s.themes.active.name, hint_font)
+    for label in menu_rows(name) {
+        if label == "-" { continue }
+        let key = menu_keycap(label)
+        // Outer padding, icon inset, label margin, and a clear gap before the shortcut.
+        let room = 56.0 + v.measure_text(label, label_font)
+        let hint = if label == "Themes" { theme_width + 18.0 } else if key.is_empty() { 0.0 } else { v.measure_text(key, hint_font) + 18.0 }
+        width = std.num.max(width, room + hint)
+    }
+    std.num.min(width, std.num.max(0.0, v.width()-8.0))
+}
+
+priv fn menu_offset(name: str, target: str) -> f32 {
+    let h: f32 = 6.0
+    for label in menu_rows(name) {
+        if label == target { break }
+        h += if label == "-" { 9.0 } else { 30.0 }
+    }
     h
 }
+
+priv fn menu_panel_height(name: str) -> f32 { menu_offset(name, "") + 6.0 }
 
 priv fn menu_panel(s: Editor, name: str, x: f32, y: f32, w: f32, h: f32, mut v: ui.View<Action>) {
     let pa = s.themes.active
     let rows = menu_rows(name)
-    let surface = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(pa.control)),
-        border: .Some(color(chrome_edge(pa))), border_w: 1.0, shadow_alpha: 0.20, shadow_dy: 2.0, shadow_blur: 6.0 })
+    let surface = popup_panel(pa, mut v)
     let sep = v.style(ui.Style { bg: .Some(color(chrome_edge(pa))) })
     let hint = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(12.0, ui.FACE_REGULAR),
         pad: ui.Insets.xy(7.0, 0.0) })
@@ -70,8 +90,8 @@ priv fn menu_panel(s: Editor, name: str, x: f32, y: f32, w: f32, h: f32, mut v: 
                 let selected = (menu_list(s) == name && s.menu.selected == i) || (name == "File" && s.menu.preferences && label == "Preferences")
                 let enabled = menu_available(s, label)
                 let st = v.style(ui.Style { color: .Some(color(if enabled { pa.text } else { pa.muted })),
-                    opacity: if enabled { 1.0 } else { 0.65 }, bg: .Some(color(if selected { pa.selected } else { pa.control })),
-                    hover_bg: if enabled { .Some(color(pa.hover)) } else { .None }, radius: 2.0,
+                    opacity: if enabled { 1.0 } else { 0.65 }, bg: .Some(color(if selected { serum_mix(pa.surface, pa.title, 0.08) } else { pa.surface })),
+                    hover_bg: if enabled { .Some(color(pa.hover)) } else { .None }, radius: 6.0,
                     font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Left), pad: ui.Insets { left: 34.0, top: 3.0, right: 4.0, bottom: 3.0 } })
                 v.stack("row-$i", ui.Box { h: .Fixed { pt: 30.0 } }) { mut v =>
                     if enabled {
@@ -111,7 +131,7 @@ priv fn menu_overlay(s: Editor, mut v: ui.View<Action>) {
     }
     let width = v.width()
     let height = v.height()
-    let w = std.num.min(270.0, width)
+    let w = menu_panel_width(s, s.menu.top, mut v)
     let bar_h: f32 = 36.0
     let h = std.num.max(0.0, height - bar_h)
     let index: u64 = 0
@@ -122,20 +142,19 @@ priv fn menu_overlay(s: Editor, mut v: ui.View<Action>) {
     }
     let x = std.num.clamp(if menu_compact(width) { 131.0 } else { left }, 0.0, std.num.max(0.0, width-w))
     let fly = s.menu.preferences
-    let side = width >= w*2.0 + 4.0
-    let panel_x = if fly && side { std.num.min(x, width-w*2.0) } else { x }
-    let shield = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
-    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+    let sub_w = if fly { menu_panel_width(s, "Preferences", mut v) } else { 0.0 }
+    let side = !menu_compact(width) && width >= w+sub_w+8.0
+    let panel_x = if fly && side { std.num.min(x, width-w-sub_w-4.0) } else { x }
+    let shield = popup_shield(mut v)
     v.stack("serum-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: shield }) { mut v =>
-        v.rect("dismiss", ui.Box { w: .Fill, h: .Fill, style: clear })
-        v.on_click(.Menu(.Dismiss))
-        v.decorative()
+        popup_dismiss(mut v, .Menu(.Dismiss))
         v.row("headers", ui.Box { h: .Fixed { pt: bar_h }, align: .Center, pad: ui.Insets { left: 131.0 } }) { mut v => menu_bar(s, mut v) }
         if !fly || side { menu_panel(s, s.menu.top, panel_x, bar_h, w, std.num.min(h, menu_panel_height(s.menu.top)), mut v) }
         if fly {
             let sub_h = std.num.min(h, menu_panel_height("Preferences"))
-            let top = if side { std.num.clamp(bar_h + 304.0, bar_h, std.num.max(bar_h, height-sub_h)) } else { bar_h }
-            menu_panel(s, "Preferences", if side { panel_x+w } else { x }, top, w, sub_h, mut v)
+            let row = menu_offset("File", "Preferences") - 6.0
+            let top = if side { std.num.clamp(bar_h + row, bar_h, std.num.max(bar_h, height-sub_h)) } else { bar_h }
+            menu_panel(s, "Preferences", if side { panel_x+w } else { std.num.min(x, width-sub_w) }, top, sub_w, sub_h, mut v)
         }
         let rows = menu_rows(menu_list(s))
         let sel = s.menu.selected
