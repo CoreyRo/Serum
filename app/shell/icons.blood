@@ -63,6 +63,11 @@ priv fn paint_serum_icon(mut ctx: ui.canvas.Ctx, icon: str, size: f32, rgb: u32)
             icon_strokes(mut ctx, [(11, 12), (12, 12)], u, stroke)
             icon_strokes(mut ctx, [(19, 12), (20, 12)], u, stroke)
         }
+        "save" => {
+            icon_strokes(mut ctx, [(4, 3), (17, 3), (21, 7), (21, 21), (4, 21), (4, 3)], u, stroke)
+            icon_strokes(mut ctx, [(8, 3), (8, 9), (16, 9), (16, 3)], u, stroke)
+            icon_strokes(mut ctx, [(8, 21), (8, 14), (17, 14), (17, 21)], u, stroke)
+        }
         "files" => {
             icon_strokes(mut ctx, [(7, 3), (16, 3), (21, 8), (21, 21), (7, 21), (7, 3)], u, stroke)
             icon_strokes(mut ctx, [(16, 3), (16, 8), (21, 8)], u, stroke)

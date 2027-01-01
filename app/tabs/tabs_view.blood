@@ -37,7 +37,7 @@ priv fn editor_tab_strip(s: Editor, mut v: ui.View<Action>, width: f32) {
         hover_color: .Some(color(pa.title)), font })
     let title = v.style(ui.Style { color: .Some(color(pa.title)), font })
     let close_style = v.style(ui.Style { color: .Some(color(pa.muted)), hover_bg: .Some(color(serum_mix(pa.surface, pa.text, 0.14))),
-        hover_color: .Some(color(pa.title)), radius: 4.0, font: ui.Font.aligned(16.0, ui.FACE_REGULAR, .Center) })
+        hover_color: .Some(color(pa.title)), radius: 2.0, font: ui.Font.aligned(16.0, ui.FACE_REGULAR, .Center) })
     let arrow_style = v.style(ui.Style { color: .Some(color(pa.text)), hover_bg: .Some(color(pa.hover)),
         font: ui.Font.aligned(18.0, ui.FACE_REGULAR, .Center) })
     let rule = v.style(ui.Style { bg: .Some(color(pa.accent)) })

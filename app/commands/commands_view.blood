@@ -25,7 +25,7 @@ priv fn command_result(item: CommandEntry, files: bool, selected: bool, index: u
     let label = if files { item.detail.clone() } else { item.label.clone() }
     let shortcut = if files { "" } else { item.detail.clone() }
     let row = v.style(ui.Style { bg: .Some(color(if selected { pa.selected } else { pa.surface })),
-        hover_bg: .Some(color(pa.hover)), radius: 4.0, clip_children: true })
+        hover_bg: .Some(color(pa.hover)), radius: 2.0, clip_children: true })
     let text = chrome_type(mut v, pa.text, 14.0)
     let hint = chrome_type(mut v, if selected { pa.text } else { pa.muted }, 12.0)
     v.row("result-$index", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, style: row,
@@ -45,13 +45,13 @@ priv fn command_box(s: Editor, width: f32, mut v: ui.View<Action>) {
     let pa = s.themes.active
     let edge = color(chrome_edge(pa))
     let panel = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(pa.surface)),
-        border: .Some(edge), border_w: 1.0, radius: 4.0 })
+        border: .Some(edge), border_w: 1.0, shadow_alpha: 0.20, shadow_dy: 2.0, shadow_blur: 6.0 })
     let title = chrome_type(mut v, pa.title, 14.0)
     let muted = chrome_type(mut v, pa.muted, 13.0)
     let entry = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
-        border: .Some(edge), border_w: 1.0, radius: 4.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+        border: .Some(edge), border_w: 1.0, radius: 2.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     let input = v.style(ui.Style { color: .Some(color(pa.text)), caret_ink: .Some(color(pa.accent)), bg: .Some(color(pa.control)),
-        border: .Some(color(pa.accent)), border_w: 1.0, radius: 4.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+        border: .Some(color(pa.accent)), border_w: 1.0, radius: 2.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     v.col("command-launcher", ui.Box { w: .Fixed { pt: width }, h: .Hug, style: panel, pad: ui.Insets.all(10.0), gap: 5.0 }) { mut v =>
         v.row("heading", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             serum_icon(mut v, "icon", if picker.files { "folder" } else { "search" }, 16.0, pa.accent)

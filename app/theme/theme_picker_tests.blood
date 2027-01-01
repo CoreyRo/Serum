@@ -84,6 +84,7 @@ test "Serum theme button centers both the Sinus and standalone labels within the
         let .Some(label) = scene.rect_of(key.child("label")) else { assert false; return }
         assert box.h == 32.0 && label.h > 0.0 && label.w > 0.0
         assert std.f32.abs(label.y + label.h/2.0 - box.y - box.h/2.0) <= 0.51
-        assert std.f32.abs(label.x + label.w/2.0 - box.x - box.w/2.0) <= 0.51
+        let .Some(icon) = scene.rect_of(key.child("icon")) else { assert false; return }
+        assert std.f32.abs((icon.x - box.x) - (box.x + box.w - label.x - label.w)) <= 1.0
     }
 }

@@ -65,9 +65,9 @@ priv fn confirm_close(pa: SerumTheme, s: Editor, mut v: ui.View<Action>) {
     let warning = v.style(ui.Style { bg: .Some(color(pa.surface)) })
     let text = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, 20) })
     let keep = v.style(ui.Style { bg: .Some(color(pa.accent)), color: .Some(color(pa.on_accent)),
-        font: ui.Font.sized(14.0, 20), pad: ui.Insets.xy(12.0, 5.0), radius: 5.0 })
+        font: ui.Font.sized(14.0, 20), pad: ui.Insets.xy(12.0, 5.0), radius: 3.0 })
     let discard = v.style(ui.Style { bg: .Some(color(pa.control)), color: .Some(color(pa.warning)),
-        font: ui.Font.sized(14.0, 20), pad: ui.Insets.xy(12.0, 5.0), radius: 5.0 })
+        font: ui.Font.sized(14.0, 20), pad: ui.Insets.xy(12.0, 5.0), radius: 3.0 })
     let shield = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
     v.col("confirmation", ui.Box { style: shield, w: .Fill, h: .Fill, pad: ui.Insets { top: 38.0 } }) { mut v =>
         v.row("confirm", ui.Box { style: warning, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
