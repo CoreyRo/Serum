@@ -9,7 +9,7 @@ description: Work on Serum Blood packages using the local Aorta 0.3.1 host and t
 
 Install the complete Windows x64 [Blood 0.0.29 distribution](https://github.com/anomalyco/blood/releases/tag/v0.0.29). Add its compiler directory to PATH or set `BLOOD_BIN` to the absolute path of that version's `blood.exe`.
 
-Use Aorta 0.3.1 with Blood 0.0.29. To build it from a trusted [Aorta checkout](https://github.com/CoreyRo/Aorta/tree/8e4ce840cce42e396e465c11eff246457c2e87fa), open PowerShell 7 in an x64 Visual Studio developer shell with Blood and LLVM on PATH. Run the following commands at the Aorta root, then return to Serum in the same shell.
+Use Aorta 0.3.1 with Blood 0.0.29. To build it from a trusted [Aorta checkout](https://github.com/CoreyRo/Aorta/tree/d2835f458206a149736f25e53ab029f45467d9fb), open PowerShell 7 in an x64 Visual Studio developer shell with Blood and LLVM on PATH. Run the following commands at the Aorta root, then return to Serum in the same shell.
 
 ~~~powershell
 $env:BLOOD_BIN = (Get-Command blood.exe -CommandType Application).Source
