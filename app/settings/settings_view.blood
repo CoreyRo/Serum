@@ -138,11 +138,24 @@ priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_wi
                             if families || size || height_row { v.text_box("type", "Typography", .Fill, .Hug, heading) }
                             if families {
                                 v.text_box("family", "Font family", .Fill, .Hug, body)
-                                for key in 18..21 {
-                                    let face = key.to_u8()
-                                    chrome_action_button(mut v, "face-$key", settings_font(face), .Fill, height, if prefs.font == face { active } else { chip },
-                                        if prefs.font == face { selected_text } else { pa.text }, 14.0, .Settings(.Font(face)))
-                                    if prefs.font == face { v.describe(ui.SELECTED, "") }
+                                let selected_font = chrome_type(mut v, selected_text, 14.0)
+                                let choice = v.style(ui.Style { hover_bg: .Some(color(pa.hover)), radius: 3.0 })
+                                v.col("fonts", ui.Box { gap: 2.0 }) { mut v =>
+                                    for key in 18..21 {
+                                        let face = key.to_u8()
+                                        let chosen = prefs.font == face
+                                        let name = settings_font(face)
+                                        v.row("face-$key", ui.Box { w: .Fill, h: height, align: .Center, gap: 8.0,
+                                            style: if chosen { active } else { choice }, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                                            v.on_click(.Settings(.Font(face)))
+                                            v.describe_label(name)
+                                            v.describe_click_label(name)
+                                            v.describe(ui.SELECTABLE | (if chosen { ui.SELECTED } else { 0u8 }), "")
+                                            if chosen { serum_icon(mut v, "check", "check", 14.0, selected_text) }
+                                            else { v.spacer("indent", .Fixed { pt: 14.0 }, .Hug) }
+                                            v.text_box("label", name, .Hug, .Hug, if chosen { selected_font } else { body })
+                                        }
+                                    }
                                 }
                             }
                             if size { settings_stepper(pa, "Font size", prefs.font_size, 10, 28, true, mut v) }
