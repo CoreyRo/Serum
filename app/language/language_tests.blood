@@ -72,3 +72,38 @@ test "Serum language tools hover the word under the mouse without moving the car
         assert s.language.hint == "fn thing() {}" && s.active_line == 0 && !s.doc.dirty
     }
 }
+
+test "Serum language tools reject stale references after external identifier extensions on either side" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("/project")?
+        std.sys.Fs.write_atomic("/project/lib.blood", "fn foo() {}")?
+        for changed in ["  foobar()", " xfoo()"] {
+            std.sys.Fs.write_atomic("/project/call.blood", "  foo()")?
+            let s = Editor { root: "/project", folder: "/project", doc: serum.document("", "") }
+            let cmds = ui.Cmds.new<Action>()
+            open_editor_path(mut s, "/project/lib.blood")
+            s.fields[0].select(4, 4)
+            update(mut s, .Language(.Request("Find References")), mut cmds)
+            std.sys.Fs.write_atomic("/project/call.blood", changed)?
+            assert s.language.rows.len() == 2
+            let target: u64 = if s.language.rows[0].path == "/project/call.blood" { 0 } else { 1 }
+            update(mut s, .Language(.Pick(s.language.generation, target)), mut cmds)
+            assert s.status == "This location changed. Run the search again." && s.fields[0].selection.is_empty()
+        }
+    }
+}
+
+test "Serum language tools complete escaped identifiers with the original prefix" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        for caret in [1u64, 4] {
+            let s = source_fixture("/project/raw.blood", "fn r#type() {}\nr#ty")
+            s.active_line = 1
+            s.fields[1].select(caret, caret)
+            let cmds = ui.Cmds.new<Action>()
+            update(mut s, .Language(.Request("Show Suggestions")), mut cmds)
+            assert s.language.rows.len() == 1 && s.language.prefix == (if caret == 1 { "r" } else { "r#ty" })
+            update(mut s, .Language(.Pick(s.language.generation, 0)), mut cmds)
+            assert s.fields[1].value == "r#type"
+        }
+    }
+}
