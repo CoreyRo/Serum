@@ -62,3 +62,24 @@ test "Serum toolbar centers each icon and label together inside the control" {
         assert dy >= -1.0 && dy <= 1.0
     }
 }
+
+test "Serum compact toolbar keeps workspace controls reachable with an unsaved document" {
+    let s = Editor { root: "/src/example", folder: "/src/example", doc: serum.document("draft.blood", "") }
+    s.doc.dirty = true
+    for w in [360.0f32, 540.0, 620.0, 1000.0] {
+        let scene = ui.Scene.open<Action>(160, w, 100.0)
+        let window = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut window, ui.OutlineText {}, { s, mut v => chrome_toolbar(s, mut v) })
+        let base = ui.key("toolbar")
+        let right: f32 = 0.0
+        for id in ["commands", "save", "theme-button", "run"] {
+            let key = base.child(id)
+            let .Some(box) = scene.rect_of(key) else { assert false; return }
+            assert scene.control(key).is_some()
+            assert box.h >= 30.0 && box.w >= 30.0 && box.x >= right
+            right = box.x + box.w
+        }
+        assert right <= w
+        assert scene.rect_of(base.child("commands").child("prompt")).is_some() == (w >= 620.0)
+    }
+}
