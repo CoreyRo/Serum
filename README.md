@@ -20,9 +20,9 @@
 
 Serum is a native code editor for Windows and Linux, written in the [Blood programming language](https://github.com/anomalyco/blood). Open a local file directly from your shell without an AI account. For AI development with coding agents, use Serum IDE inside [Sinus](https://github.com/CoreyRo/Sinus).
 
-The screenshots show the standalone editor built from this source tree, using Material Dark+ and a sample Blood project.
+The screenshots show the standalone editor built from this source tree, using the built-in Blood theme and the Signal Atlas sample project.
 
-![Serum editing a seven-line Blood file in Signal Atlas, with the status function in the outline and the line-number divider continuing below the file](docs/screenshots/serum-editor.png)
+![Serum editing observations.blood in the Blood theme, with a signal-strength function, its test, and the project outline visible](docs/screenshots/serum-editor.png)
 
 Imagine a parser test that passes on Linux and fails on Windows. You spot a path separator in the test fixture and start typing a fix. In another window, your coding agent saves a different change to the same file.
 
@@ -69,7 +69,7 @@ Serum looks for Blood 0.0.30 through `BLOOD_BIN` or `PATH` outside the project. 
 
 To resolve a Git conflict, open **Source Control** and select a file under **Merge Changes**. In the editor, choose **Current**, **Incoming** or **Both** at a conflict, or choose **Resolve in Merge Editor** to compare the two sides and edit **Result**. Once all conflicts are resolved, **Accept Merge** returns the result to your unsaved draft. Review it, press **Ctrl+S** to save, then stage the file separately with Git.
 
-![Serum’s Merge Editor showing the incoming and current versions of a Git conflict side by side, with the editable result below](docs/screenshots/serum-merge.png)
+![Serum’s Merge Editor comparing signal-strength thresholds of 45 and 40 in the Blood theme, with the editable result below](docs/screenshots/serum-merge.png)
 
 ### Choose a theme
 
