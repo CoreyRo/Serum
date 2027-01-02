@@ -79,6 +79,8 @@ Select **Theme** in the toolbar to choose a color scheme for Serum alone. Serum 
 
 ## Install Serum
 
+This source tree identifies the standalone editor as **0.2.0**. Published downloads and their checksums are listed by release.
+
 You can [build Serum from source](#build-from-source) or check [GitHub Releases](https://github.com/CoreyRo/Serum/releases) for downloadable builds. Use the installer or archive for your platform and its matching checksums from the same release.
 
 ### Windows desktop installer

@@ -25,7 +25,7 @@ priv fn menu_rows(name: str) -> Vec<str> {
         "Terminal" => ["Terminal Panel", "-", "New Terminal", "Clear Terminal", "Stop Terminal", "Split Terminal"]
         "Help" => ["Keyboard Shortcuts", "About Serum"]
         "Shortcuts" => ["Open File…", "Command Palette…", "Save", "Settings…", "-", "Close"]
-        "About" => ["Serum IDE", "Version 0.1.0", "-", "Close"]
+        "About" => ["Serum IDE", "Version 0.2.0", "-", "Close"]
         _ => []
     }
 }
