@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^v?[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$')]
-    [string] $Version = '0.1.0',
+    [string] $Version = '0.2.0',
     [string] $CompilerPath
 )
 

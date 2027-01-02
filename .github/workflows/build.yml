@@ -117,8 +117,13 @@ jobs:
           pwsh -NoProfile -File ./scripts/test-theme-restart.ps1
           pwsh -NoProfile -File ./scripts/build-windows.ps1
           pwsh -NoProfile -File ./scripts/package-windows.ps1
-          pwsh -NoProfile -File ./scripts/package-inno.ps1 -Version 0.1.0
+          pwsh -NoProfile -File ./scripts/package-inno.ps1 -Version 0.2.0
           pwsh -NoProfile -File ./scripts/test-install-windows.ps1
+      - name: Verify fresh setup, upgrade and uninstall on hosted Windows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SETUP_QA_RUNNER: ${{ runner.environment }}
+        run: ./scripts/test-setup-lifecycle.ps1 -Product Serum -CandidateDist ./dist -CandidateVersion 0.2.0 -Mode Hosted
       - name: Stage Windows CI artifacts
         run: |
           $ErrorActionPreference = 'Stop'

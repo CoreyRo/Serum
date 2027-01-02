@@ -79,7 +79,11 @@ jobs:
           export HOME
           HOME=$(mktemp -d "$RUNNER_TEMP/serum-smoke.XXXXXXXX")
           sh dist/install.sh --local "$PWD/dist"
-          env -u LD_LIBRARY_PATH timeout 15s "$HOME/.local/bin/serum" --version
+          version_output=$(env -u LD_LIBRARY_PATH timeout 15s "$HOME/.local/bin/serum" --version)
+          printf '%s\n' "$version_output"
+          [[ "${version_output%%$'\n'*}" == "Serum 0.2.0" ]]
+      - name: Verify Linux portable install, upgrade and uninstall
+        run: bash scripts/linux-setup.sh Serum dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: serum-linux-x86_64

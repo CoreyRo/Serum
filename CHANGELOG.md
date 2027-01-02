@@ -1,6 +1,10 @@
 # Serum changelog
 
-## Unreleased
+## [0.2.0](https://github.com/CoreyRo/Serum/releases/tag/v0.2.0) · Release candidate
+
+- Inspect Blood signatures and definitions, find workspace references and preview function renames before applying them to unsaved tabs.
+- Choose the Blood theme and use the updated Explorer, editor gutter and merge comparisons in compact windows.
+- The Windows setup executable is unsigned. Verify its SHA-256 against an independently obtained digest before running it.
 
 - Source builds now use Blood 0.0.30. Windows checks use Aorta 0.3.2.
 
