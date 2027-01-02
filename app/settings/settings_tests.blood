@@ -89,7 +89,12 @@ test "Serum settings search, theme access and live preview remain reachable acro
             let .Some(ink) = scene.rect_of(id.child("label")) else { assert false; return }
             assert ink.h > 0.0 && ink.h <= rect.h
             assert std.f32.abs((ink.y + ink.h/2.0) - (rect.y + rect.h/2.0)) < 0.51
-            assert std.f32.abs((ink.x + ink.w/2.0) - (rect.x + rect.w/2.0)) < 0.51
+            if width >= 650.0 && id == category.child("Text Editor") {
+                let assert .Some(icon) = scene.rect_of(id.child("icon"))
+                assert icon.x == rect.x+9.0 && ink.x == icon.x+icon.w+9.0
+            } else {
+                assert std.f32.abs((ink.x + ink.w/2.0) - (rect.x + rect.w/2.0)) < 0.51
+            }
         }
         let fonts = controls.child("fonts")
         for key in 18..21 {

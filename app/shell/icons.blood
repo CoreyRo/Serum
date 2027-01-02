@@ -92,6 +92,13 @@ priv fn paint_serum_icon(mut ctx: ui.canvas.Ctx, icon: str, size: f32, rgb: u32)
         "run" => {
             icon_strokes(mut ctx, [(6, 3), (21, 12), (6, 21), (6, 3)], u, stroke)
         }
+        "keys" => {
+            icon_strokes(mut ctx, [(2, 6), (22, 6), (22, 18), (2, 18), (2, 6)], u, stroke)
+            for x in [5u8, 9u8, 13u8, 17u8] {
+                icon_strokes(mut ctx, [(x, 10), (x+2, 10)], u, stroke)
+            }
+            icon_strokes(mut ctx, [(7, 14), (17, 14)], u, stroke)
+        }
         "gear" => {
             icon_strokes(mut ctx, [(9, 3), (14, 3), (16, 6), (19, 6), (21, 10), (19, 13), (20, 17), (16, 20), (12, 19), (9, 21), (5, 18), (5, 15), (2, 12), (4, 8), (7, 7), (9, 3)], u, stroke)
             icon_strokes(mut ctx, [(12, 9), (15, 10), (15, 14), (12, 16), (9, 14), (9, 11), (12, 9)], u, stroke)

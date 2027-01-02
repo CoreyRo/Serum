@@ -3,7 +3,7 @@ namespace serumapp
 priv fn settings_stepper(pa: SerumTheme, label: str, value: u64, min: u64, max: u64, size: bool, mut v: ui.View<Action>) {
     let body = v.style(ui.Style { color: .Some(color(pa.title)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     let value_style = v.style(ui.Style { color: .Some(color(pa.title)), text_align: .Some(.Center), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
-    let button = v.style(ui.Style { bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)), radius: 3.0,
+    let button = v.style(ui.Style { bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)), radius: 6.0,
         text_align: .Some(.Center),
         color: .Some(color(pa.text)), font: ui.Font.sized(17.0, ui.FACE_REGULAR) })
     let side = ui.Sizing.Fixed { pt: 32.0 }
@@ -66,12 +66,12 @@ priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_wi
     let body = v.style(ui.Style { color: .Some(color(pa.text)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     let muted = v.style(ui.Style { color: .Some(color(pa.muted)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     let input = v.style(ui.Style { color: .Some(color(pa.text)), caret_ink: .Some(color(pa.accent)), bg: .Some(color(pa.control)),
-        border: .Some(color(chrome_edge(pa))), border_w: 1.0, pad: ui.Insets.xy(10.0, 7.0), radius: 3.0, font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+        border: .Some(color(chrome_edge(pa))), border_w: 1.0, pad: ui.Insets.xy(10.0, 7.0), radius: 6.0, font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     let chip = v.style(ui.Style { color: .Some(color(pa.text)), bg: .Some(color(pa.control)), hover_bg: .Some(color(pa.hover)),
-        radius: 3.0 })
+        radius: 6.0 })
     let selected_text = selected_ink(pa)
     let active = v.style(ui.Style { color: .Some(color(selected_text)), bg: .Some(color(pa.selected)),
-        radius: 3.0 })
+        radius: 6.0 })
     let height = ui.Sizing.Fixed { pt: 34.0 }
     v.row("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if !narrow {
@@ -79,11 +79,20 @@ priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_wi
                 v.text_box("title", "Settings", .Fill, .Hug, title)
                 v.text_box("caption", "Preferences", .Fill, .Hug, muted)
                 chrome_divider(pa, mut v, "categories-edge", false)
-                for page in ["General", "Text Editor", "Themes", "Keyboard"] {
+                let idle = v.style(ui.Style { hover_bg: .Some(color(pa.hover)), radius: 6.0 })
+                for (page, icon) in [("General", "gear"), ("Text Editor", "doc"), ("Themes", "contrast"), ("Keyboard", "keys")] {
                     let current = panel.page == page && panel.query.trim().is_empty()
-                    chrome_action_button(mut v, page, page, .Fill, height, if current { active } else { chip },
-                        if current { selected_text } else { pa.text }, 14.0, .Settings(.Page(page.clone())))
-                    if current { v.describe(ui.SELECTED, "") }
+                    let ink = if current { selected_text } else { pa.text }
+                    let label = chrome_type(mut v, ink, 14.0)
+                    v.row(page, ui.Box { w: .Fill, h: height, align: .Center, gap: 9.0,
+                        style: if current { active } else { idle }, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                        v.on_click(.Settings(.Page(page.clone())))
+                        v.describe_label(page)
+                        v.describe_click_label(page)
+                        v.describe(ui.SELECTABLE | (if current { ui.SELECTED } else { 0u8 }), "")
+                        serum_icon(mut v, "icon", icon, 16.0, ink)
+                        v.text_box("label", page, .Hug, .Hug, label)
+                    }
                 }
                 v.spacer("space", .Fill, .Fill)
                 chrome_divider(pa, mut v, "theme-edge", false)
@@ -139,7 +148,7 @@ priv fn settings_view(pa: SerumTheme, s: Editor, mut v: ui.View<Action>, pane_wi
                             if families {
                                 v.text_box("family", "Font family", .Fill, .Hug, body)
                                 let selected_font = chrome_type(mut v, selected_text, 14.0)
-                                let choice = v.style(ui.Style { hover_bg: .Some(color(pa.hover)), radius: 3.0 })
+                                let choice = v.style(ui.Style { hover_bg: .Some(color(pa.hover)), radius: 6.0 })
                                 v.col("fonts", ui.Box { gap: 2.0 }) { mut v =>
                                     for key in 18..21 {
                                         let face = key.to_u8()
