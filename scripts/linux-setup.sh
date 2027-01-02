@@ -38,7 +38,7 @@ cat > bin/gh <<'SH'
 set -eu
 test "$#" = 12
 test "$1 $2 $3 $4 $5" = "release download --repo CoreyRo/$product --dir"
-test "$7 $8 $9 ${10} ${11} ${12}" = "--pattern $archive --pattern SHA256SUMS.txt -- v$version"
+test "$7 $8 $9 ${10} ${11} ${12}" = "--pattern $archive --pattern SHA256SUMS.txt -- v$expected_version"
 case "$6/" in "$HOME/.local/opt/"*) ;; *) exit 1 ;; esac
 cp -- "$dist/$archive" "$dist/SHA256SUMS.txt" "$6/"
 touch "$HOME/downloaded"
@@ -48,7 +48,7 @@ isolate() {
     env -i PATH="$PATH" HOME="$HOME" XDG_DATA_HOME="$HOME/.local/share" \
         XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" \
         XDG_RUNTIME_DIR="$HOME/runtime" TMPDIR="$TMPDIR" LC_ALL=C \
-        product="$product" version="$version" archive="$archive" dist="$dist" "$@"
+        product="$product" expected_version="$version" archive="$archive" dist="$dist" "$@"
 }
 new_home() {
     export HOME="$root/$1 home"
