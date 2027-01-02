@@ -84,12 +84,26 @@ test "Serum settings search, theme access and live preview remain reachable acro
         assert scene.control(controls.child("line-height").child("less")).is_some()
         assert scene.control(controls.child("gutter").child("numbers")).is_some()
         let category = if width >= 650.0 { container.child("navigation") } else { key.child("tabs-0") }
-        for id in [category.child("Text Editor"), key.child("search").child("return"), controls.child("face-18"), controls.child("gutter").child("numbers")] {
+        for id in [category.child("Text Editor"), key.child("search").child("return"), controls.child("gutter").child("numbers")] {
             let .Some(rect) = scene.rect_of(id) else { assert false; return }
             let .Some(ink) = scene.rect_of(id.child("label")) else { assert false; return }
             assert ink.h > 0.0 && ink.h <= rect.h
             assert std.f32.abs((ink.y + ink.h/2.0) - (rect.y + rect.h/2.0)) < 0.51
-            assert std.f32.abs((ink.x + ink.w/2.0) - (rect.x + rect.w/2.0)) < 0.51
+            if width >= 650.0 && id == category.child("Text Editor") {
+                let assert .Some(icon) = scene.rect_of(id.child("icon"))
+                assert icon.x == rect.x+9.0 && ink.x == icon.x+icon.w+9.0
+            } else {
+                assert std.f32.abs((ink.x + ink.w/2.0) - (rect.x + rect.w/2.0)) < 0.51
+            }
+        }
+        let fonts = controls.child("fonts")
+        for key in 18..21 {
+            let id = fonts.child("face-$key")
+            let assert .Some(row) = scene.rect_of(id)
+            let assert .Some(label) = scene.rect_of(id.child("label"))
+            assert label.x == row.x + 30.0 && label.w < row.w
+            assert scene.rect_of(id.child("check")).is_some() == (key == 18)
+            assert scene.control(id).is_some()
         }
         let preview = if width >= 850.0 { options.child("editor").child("preview") } else { options.child("preview") }
         let .Some(split) = scene.rect_of(if width >= 850.0 { options.child("editor").child("preview-edge") } else { options.child("preview-edge") }) else { assert false; return }
